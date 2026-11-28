@@ -30,7 +30,7 @@ Issues = "https://github.com/AUTO-MAS-Project/AUTO-MAS-MaaFW/issues"
 where = ["src"]
 
 [tool.setuptools.package-data]
-maafw_project_update = ["py.typed"]
+maafw_project_update = ["py.typed", "auto_mas_icon.png"]
 "maafw_project_update.core.project_update" = ["py.typed"]
 
 [tool.pytest.ini_options]

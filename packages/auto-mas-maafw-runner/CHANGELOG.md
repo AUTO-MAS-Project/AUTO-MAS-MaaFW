@@ -1,5 +1,9 @@
 # 更新日志
 
+## [Unreleased]
+
+- 为插件市场提供随发行包分发的图标。
+
 ## [0.3.1] - 2026-11-26
 
 - ModAVD 上按项目自带的 MaaFramework 版本选截图与输入通道：6.0.0-beta.1 起只留 ModAVD 插件给的 `extras.modavd`，截图、触控、按键、文字走 ModAVDExtras（输入放开 EmulatorExtras，库不带触控时退回 Maatouch）；更早或认不出版本时只留 `extras.avd`，照旧 AVDExtras 截图 + Maatouch。ModAVD 插件没给 `extras.modavd`（0.1.1 之前，或根目录下没有截图库）时不变。

@@ -29,7 +29,7 @@ Issues = "https://github.com/AUTO-MAS-Project/AUTO-MAS-MaaFW/issues"
 where = ["src"]
 
 [tool.setuptools.package-data]
-maafw_agent_env = ["py.typed"]
+maafw_agent_env = ["py.typed", "auto_mas_icon.png"]
 "maafw_agent_env.core.agent_env" = ["py.typed"]
 "maafw_agent_env.core.runtime_pool" = ["py.typed"]
 
