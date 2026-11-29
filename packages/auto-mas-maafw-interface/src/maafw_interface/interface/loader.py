@@ -1603,10 +1603,25 @@ def _build_signature(
     for scan_path, scan_filter in sorted(
         scan_select_specs, key=lambda item: (str(item[0]), item[1])
     ):
-        signature_parts.append(("scan", str(scan_path), scan_filter))
-        signature_parts.append(_file_signature(scan_path))
+        # 缓存建立后目录也可能被替换成链接，枚举前仍须复核项目范围。
+        if not _is_within_base_dir(scan_path, root_path):
+            signature_parts.append(("scan-rejected", str(scan_path), scan_filter))
+            continue
         try:
-            scan_files = sorted(scan_path.glob(scan_filter))
+            resolved_scan_path = _resolve_project_relative_path(
+                root_path,
+                scan_path.relative_to(root_path).as_posix(),
+                field_name="scan_select 缓存目录",
+            )
+        except (OSError, MaaFWInterfacePathEscape) as exc:
+            if isinstance(exc, OSError) and not _is_untrusted_mount_point(exc):
+                raise
+            signature_parts.append(("scan-rejected", str(scan_path), scan_filter))
+            continue
+        signature_parts.append(("scan", str(scan_path), scan_filter))
+        signature_parts.append(_file_signature(resolved_scan_path))
+        try:
+            scan_files = sorted(resolved_scan_path.glob(scan_filter))
         except Exception as exc:
             signature_parts.append(
                 (

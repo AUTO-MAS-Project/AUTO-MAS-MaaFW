@@ -93,6 +93,90 @@ def test_rejected_scan_link_is_not_enumerated_and_recovers(
     assert restored.option["team"].cases[0].name == "available.json"
 
 
+@pytest.mark.parametrize("disk_cache", [False, True])
+@pytest.mark.parametrize("resolve_denied", [False, True])
+def test_cached_scan_directory_rechecks_scope(
+    tmp_path, monkeypatch, disk_cache, resolve_denied
+):
+    from maafw_interface.interface import loader
+
+    monkeypatch.chdir(tmp_path)
+    project = tmp_path / "project"
+    external = tmp_path / "external"
+    project.mkdir()
+    external.mkdir()
+    (external / "private.json").write_text("{}", encoding="utf-8")
+    scan = project / "teams"
+    scan.mkdir()
+    native = scan / "available.json"
+    native.write_text("{}", encoding="utf-8")
+    (project / "interface.json").write_text(
+        json.dumps(
+            {
+                "interface_version": 2,
+                "name": "scan test",
+                "task": [{"name": "Run", "entry": "Run", "option": ["team"]}],
+                "option": {
+                    "team": {
+                        "type": "scan_select",
+                        "scan_dir": "teams",
+                        "scan_filter": "*.json",
+                    }
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    first = load_interface_model_cached(project)
+    assert first.option["team"].cases[0].name == "available.json"
+    native.unlink()
+    scan.rmdir()
+    if os.name == "nt":
+        subprocess.run(
+            ["cmd", "/c", "mklink", "/J", str(scan), str(external)],
+            capture_output=True,
+            check=True,
+        )
+    else:
+        scan.symlink_to(external, target_is_directory=True)
+    original_resolve = Path.resolve
+    original_glob = Path.glob
+    external_scans = []
+
+    def guarded_resolve(path, *args, **kwargs):
+        if path == scan and resolve_denied:
+            error = OSError("系统拒绝解析装入点")
+            error.winerror = 448
+            raise error
+        return original_resolve(path, *args, **kwargs)
+
+    def guarded_glob(path, pattern, *args, **kwargs):
+        if original_resolve(path).is_relative_to(external):
+            external_scans.append(path)
+            raise AssertionError("不能经旧缓存枚举项目外的目录")
+        return original_glob(path, pattern, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "resolve", guarded_resolve)
+    monkeypatch.setattr(Path, "glob", guarded_glob)
+    if disk_cache:
+        loader._interface_cache.clear()
+    try:
+        second = load_interface_model_cached(project)
+        assert second.task[0].name == "Run"
+        assert second.option["team"].cases == []
+        assert not external_scans
+    finally:
+        if os.name == "nt":
+            os.rmdir(scan)
+        else:
+            scan.unlink()
+    resolve_denied = False
+    scan.mkdir()
+    native.write_text("{}", encoding="utf-8")
+    restored = load_interface_model_cached(project)
+    assert restored.option["team"].cases[0].name == "available.json"
+
+
 def test_import_link_outside_project_is_still_rejected(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     project = tmp_path / "project"
