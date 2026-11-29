@@ -14,7 +14,10 @@ from maafw_interface.interface import (
 )
 
 
-def test_rejected_scan_link_is_not_enumerated_and_recovers(tmp_path, monkeypatch):
+@pytest.mark.parametrize("resolve_denied", [False, True])
+def test_rejected_scan_link_is_not_enumerated_and_recovers(
+    tmp_path, monkeypatch, resolve_denied
+):
     monkeypatch.chdir(tmp_path)
     project = tmp_path / "project"
     external = tmp_path / "external"
@@ -44,7 +47,21 @@ def test_rejected_scan_link_is_not_enumerated_and_recovers(tmp_path, monkeypatch
     }
     (project / "interface.json").write_text(json.dumps(interface), encoding="utf-8")
     original_glob = Path.glob
+    original_resolve = Path.resolve
+    original_stat = Path.stat
     external_scans = []
+
+    def guarded_resolve(path, *args, **kwargs):
+        if path == link and resolve_denied:
+            error = OSError("系统拒绝解析装入点")
+            error.winerror = 448
+            raise error
+        return original_resolve(path, *args, **kwargs)
+
+    def guarded_stat(path, *args, **kwargs):
+        if path == link and kwargs.get("follow_symlinks", True):
+            raise AssertionError("被拒绝的路径只能读取链接自身属性")
+        return original_stat(path, *args, **kwargs)
 
     def guarded_glob(path, pattern, *args, **kwargs):
         if path.resolve().is_relative_to(external.resolve()):
@@ -53,6 +70,8 @@ def test_rejected_scan_link_is_not_enumerated_and_recovers(tmp_path, monkeypatch
         return original_glob(path, pattern, *args, **kwargs)
 
     monkeypatch.setattr(Path, "glob", guarded_glob)
+    monkeypatch.setattr(Path, "resolve", guarded_resolve)
+    monkeypatch.setattr(Path, "stat", guarded_stat)
     try:
         first = load_interface_model_cached(project)
         assert first.task[0].name == "Run"
@@ -65,6 +84,8 @@ def test_rejected_scan_link_is_not_enumerated_and_recovers(tmp_path, monkeypatch
             os.rmdir(link)
         else:
             link.unlink()
+    resolve_denied = False
+    monkeypatch.setattr(Path, "stat", original_stat)
     link.mkdir()
     (link / "available.json").write_text("{}", encoding="utf-8")
     restored = load_interface_model_cached(project)

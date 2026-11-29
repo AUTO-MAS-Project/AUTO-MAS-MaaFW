@@ -1569,9 +1569,9 @@ def _touch_disk_cache(cache_path: Path) -> None:
         logger.debug(f"更新 MaaFW interface 缓存使用时间失败：{exc}")
 
 
-def _file_signature(path: Path) -> tuple:
+def _file_signature(path: Path, *, follow_symlinks: bool = True) -> tuple:
     try:
-        stat = path.stat()
+        stat = path.stat(follow_symlinks=follow_symlinks)
     except OSError:
         return ("missing", str(path), 0, 0)
     return ("file", str(path), stat.st_mtime_ns, stat.st_size)
@@ -1596,8 +1596,9 @@ def _build_signature(
         signature_parts.append(_file_signature(path))
 
     for path in sorted(dependency_paths, key=lambda item: str(item)):
-        if path.resolve() not in candidate_paths:
-            signature_parts.append(_file_signature(path))
+        if path not in candidate_paths:
+            # 正常依赖已在解析时规范化；被拒绝的扫描路径只能观察链接自身。
+            signature_parts.append(_file_signature(path, follow_symlinks=False))
 
     for scan_path, scan_filter in sorted(
         scan_select_specs, key=lambda item: (str(item[0]), item[1])
