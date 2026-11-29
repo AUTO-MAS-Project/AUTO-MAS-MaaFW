@@ -1608,14 +1608,13 @@ def _build_signature(
             signature_parts.append(("scan-rejected", str(scan_path), scan_filter))
             continue
         try:
-            resolved_scan_path = _resolve_project_relative_path(
-                root_path,
-                scan_path.relative_to(root_path).as_posix(),
-                field_name="scan_select 缓存目录",
-            )
-        except (OSError, MaaFWInterfacePathEscape) as exc:
-            if isinstance(exc, OSError) and not _is_untrusted_mount_point(exc):
+            resolved_scan_path = scan_path.resolve()
+        except OSError as exc:
+            if not _is_untrusted_mount_point(exc):
                 raise
+            signature_parts.append(("scan-rejected", str(scan_path), scan_filter))
+            continue
+        if not _is_within_base_dir(resolved_scan_path, root_path):
             signature_parts.append(("scan-rejected", str(scan_path), scan_filter))
             continue
         signature_parts.append(("scan", str(scan_path), scan_filter))

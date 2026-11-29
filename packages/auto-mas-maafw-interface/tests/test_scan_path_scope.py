@@ -177,6 +177,55 @@ def test_cached_scan_directory_rechecks_scope(
     assert restored.option["team"].cases[0].name == "available.json"
 
 
+def test_scan_link_to_project_root_loads_and_caches(tmp_path, monkeypatch):
+    from maafw_interface.interface import loader
+
+    monkeypatch.chdir(tmp_path)
+    project = tmp_path / "project"
+    project.mkdir()
+    link = project / "teams"
+    if os.name == "nt":
+        subprocess.run(
+            ["cmd", "/c", "mklink", "/J", str(link), str(project)],
+            capture_output=True,
+            check=True,
+        )
+    else:
+        link.symlink_to(project, target_is_directory=True)
+    (project / "available.json").write_text("{}", encoding="utf-8")
+    (project / "interface.json").write_text(
+        json.dumps(
+            {
+                "interface_version": 2,
+                "name": "scan root test",
+                "task": [{"name": "Run", "entry": "Run", "option": ["team"]}],
+                "option": {
+                    "team": {
+                        "type": "scan_select",
+                        "scan_dir": "teams",
+                        "scan_filter": "available*.json",
+                    }
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    try:
+        for disk_cache in (False, False, True):
+            if disk_cache:
+                loader._interface_cache.clear()
+            loaded = load_interface_model_cached(project)
+            assert loaded.task[0].name == "Run"
+            assert [case.name for case in loaded.option["team"].cases] == [
+                "available.json"
+            ]
+    finally:
+        if os.name == "nt":
+            os.rmdir(link)
+        else:
+            link.unlink()
+
+
 def test_import_link_outside_project_is_still_rejected(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     project = tmp_path / "project"
