@@ -28,16 +28,22 @@ if TYPE_CHECKING:
 logger = get_logger("MFW 托管配置")
 
 
+def require_config_signals() -> None:
+    """只有宿主提供复制来源及显式补丁时才接入配置生命周期。"""
+    import auto_mas_core
+
+    if not (
+        hasattr(getattr(auto_mas_core, "CollectionChangeEvent", None), "add_arguments")
+        and hasattr(auto_mas_core.UserEntry, "explicit_group_patch")
+    ):
+        raise ImportError(
+            "当前 AUTO-MAS 缺少托管配置集合信号或显式补丁能力，请升级 AUTO-MAS"
+        )
+
+
 def account_patch(user: UserEntry) -> dict[str, Any]:
     """提取保存补丁的显式字段，保留省略字段、空值和原有类型。"""
-    from auto_mas_core import ConfigGroup
-
-    return {
-        name: {field: group.__dict__[field] for field in group.model_fields_set}
-        for name in user.model_fields_set
-        if name in user._cfg_group_fields
-        and isinstance(group := user.__dict__[name], ConfigGroup)
-    }
+    return user.explicit_group_patch()
 
 
 async def fill_defaults(

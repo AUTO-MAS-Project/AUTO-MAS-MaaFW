@@ -34,7 +34,7 @@ from __future__ import annotations
 import asyncio
 import json
 from collections.abc import Iterable
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
 from maafw_interface.interface.loader import (
     has_interface_file,
@@ -47,9 +47,6 @@ from maafw_interface.runner.run_plan import (
 from maafw_native.layout import view_dir
 
 from ._logging import get_logger
-
-if TYPE_CHECKING:
-    pass
 
 logger = get_logger("MaaFW 默认任务队列")
 
@@ -70,7 +67,6 @@ def is_empty_task_snapshot(raw: Any) -> bool:
 
 def _build_default_snapshots(
     script_id: str,
-    script_config: Any,
     targets: list[tuple[str, str, str | None]],
 ) -> dict[str, tuple[str, str]]:
     """``targets`` 是 ``(账号 id, 账号名称, 选的预设)``；返回 ``{账号 id: (要写进的快照 JSON,
@@ -133,6 +129,18 @@ def _queued_count(raw: Any) -> int:
         return 0
 
 
+def _project_identity(script: Any) -> tuple[object, ...]:
+    """取生成默认队列时的项目和当前选项，写回前用同一组字段复核。"""
+    return (
+        script.Info.Path,
+        script.Embedded.SourceVersion,
+        script.Embedded.ImportedAt,
+        getattr(script.Info, "Controller", None),
+        getattr(script.Info, "Resource", None),
+        getattr(script.Run, "LoginMode", None),
+    )
+
+
 async def fill_default_task_snapshots(
     script_id: str,
     script_config: Any,
@@ -153,6 +161,7 @@ async def fill_default_task_snapshots(
     try:
         if blocked():
             return
+        project = _project_identity(script_config)
         wanted = None if user_ids is None else {str(item) for item in user_ids}
         users = {
             str(uid): user
@@ -171,7 +180,7 @@ async def fill_default_task_snapshots(
             for user_id, user in users.items()
         ]
         snapshots = await asyncio.to_thread(
-            _build_default_snapshots, script_id, script_config, targets
+            _build_default_snapshots, script_id, targets
         )
     except Exception as exc:  # noqa: BLE001 - 补不上不该挡住读写用户与运行
         logger.opt(exception=True).warning(f"生成 MFW 默认任务队列失败：{exc}")
@@ -191,7 +200,9 @@ async def fill_default_task_snapshots(
             # 算的这段时间里、以及 update_user 写入前的预处理期间，账号页存过队列、换过预设，
             # 或脚本开始运行了（宿主替本轮持的锁不算）：不覆盖、不硬写
             return (
-                not blocked()
+                not script_config.deleted
+                and not blocked()
+                and _project_identity(script_config) == project
                 and is_empty_task_snapshot(user.Task.TaskSnapshot)
                 and (
                     (str(user.Task.SelectedPreset or "").strip() or None)
