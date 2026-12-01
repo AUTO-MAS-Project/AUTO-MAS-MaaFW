@@ -379,17 +379,6 @@ async def get_embedded_status(script_id: str) -> MaaFWApiReply:
     return MaaFWApiReply(data=await embedded_status_data(script_id, script_config))
 
 
-async def _notify_project_ready(script_id: str) -> None:
-    """导入与仅复用项目都会直接通知属主，配置值相同时也能补齐。"""
-    try:
-        owner, _ = owners.find_managed(script_id)
-        notify = getattr(owner, "project_ready", None)
-        if notify is not None:
-            await notify(script_id)
-    except Exception:
-        logger.opt(exception=True).warning("项目已就绪，补齐默认任务队列失败")
-
-
 async def reimport_embedded(script_id: str, source_path: str | None) -> MaaFWApiReply:
     """``/maafw/embedded/reimport``：第一次是导入，之后是换来源或按当前来源重导。
 
@@ -439,7 +428,7 @@ async def reimport_embedded(script_id: str, source_path: str | None) -> MaaFWApi
         )
     # 来源与导入报告已在同一段受保护的导入操作中提交。
     _reconcile_pool_after_copy_change("reimport", copy_dir, previous_version)
-    await _notify_project_ready(script_id)
+    await owners.notify_project_ready(script_id)
     data = await embedded_status_data(script_id, maafw_managed(script_id))
     # 副本、来源、省了多少这些细节只进运行环境日志（见 embedded_summary_lines），
     # 页面上就是一句「项目已导入」
@@ -924,7 +913,7 @@ async def clone_embedded(script_id: str, source_script_id: str) -> MaaFWApiReply
         ),
     )
     _reconcile_pool_after_copy_change("clone", target_dir, previous_version)
-    await _notify_project_ready(script_id)
+    await owners.notify_project_ready(script_id)
     data = await embedded_status_data(script_id, maafw_managed(script_id))
     source_name = str(source_config.Info.Name or source_script_id[:8])
     if imported is not None:
