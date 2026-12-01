@@ -517,6 +517,7 @@ async def sync_embedded(script_id: str) -> MaaFWApiReply:
     except RuntimeError as exc:
         # 同步完、写回之前脚本刚好开跑（配置锁住）：视图已经是新的，报告下次运行前写回。
         logger.warning(f"MFW 托管 {script_id} 立即同步后写回导入记录失败：{exc}")
+    await owners.notify_project_ready(script_id)
     data = await embedded_status_data(script_id, maafw_managed(script_id))
     return MaaFWApiReply(message=message, data=data)
 
