@@ -24,20 +24,16 @@ default_check，界面和实际运行对不上。这里用同一个函数把它�
 看到的就是要跑的；规则不变，所有人实际跑的东西也不变。代价是默认队列定格在写回那一刻，
 项目以后改了第一个预设不再自动跟。
 
-建用户时脚本可能还没导入项目，所以三处都调：建账号（``Config.add_user``）、读用户
-（``Config.get_user``，账号页走它）、运行前检查（``embedded_manager._check``，上锁建副本
-之前）。只认真正为空的快照，判据与 ``runner_task`` 建计划的 ``task_snapshot or None`` 相同；
-项目还没导入、interface 读不出来、选的预设已经不在时什么都不写，留给下一次。脚本运行中
-（配置已锁）不写；只有调用方带 ``holds_lock=True``（锁是宿主替这一轮运行持着的）时照常写，
-这是插件路径上的「运行前检查」：宿主 L2 建 L3 之前就拿了托管的 X 锁。写入走 ``Config.update_user``，与账号页保存同一条路（特调整理、全局选项
-降级双写、密码加密）。存的形状与账号页保存的一致：只列勾选的任务。
+账号新增、配置恢复、项目导入完成、相关字段变化及运行前检查调用此流程。只处理真正为空的快照；
+项目未就绪、无法读取 interface 或选定预设已不存在时留待下一次。托管运行中跳过，调用方已持托管 X 锁
+时可传 ``holds_lock=True``。写入经账号模型处理任务整理、全局选项及密码。
 """
 
 from __future__ import annotations
 
 import asyncio
 import json
-from collections.abc import Awaitable, Callable, Iterable
+from collections.abc import Iterable
 from typing import TYPE_CHECKING, Any
 
 from maafw_interface.interface.loader import (
@@ -53,26 +49,9 @@ from maafw_native.layout import view_dir
 from ._logging import get_logger
 
 if TYPE_CHECKING:
-    from auto_mas_core.host.config import ConfigEntry
+    pass
 
 logger = get_logger("MaaFW 默认任务队列")
-
-
-async def prepare_user_read(script: ConfigEntry, *, user_ids: list[str] | None) -> None:
-    """建用户时项目可能还未导入，读用户时按相同条件补齐空快照。"""
-    await fill_default_task_snapshots(
-        script_id=str(script.uid), script_config=script, user_ids=user_ids
-    )
-
-
-async def initialize_user(
-    script: ConfigEntry,
-    user: ConfigEntry,
-    *,
-    rollback: Callable[[], Awaitable[None]],
-) -> None:
-    """空队列按项目默认写回；项目未就绪时留到读取、运行前再补。"""
-    await prepare_user_read(script, user_ids=[str(user.uid)])
 
 
 def is_empty_task_snapshot(raw: Any) -> bool:
