@@ -1,18 +1,10 @@
 """集合信号维护 MaaFW 族的项目视图和默认任务快照。"""
 
+from __future__ import annotations
+
 from collections.abc import Callable
 from functools import partial
-from typing import Any
-
-from auto_mas_core import (
-    CollectionChangeEvent,
-    ConfigCollection,
-    ConfigGroup,
-    FieldChangeEvent,
-    ScriptEntry,
-    UserEntry,
-    config_manager,
-)
+from typing import TYPE_CHECKING, Any
 
 from ._logging import get_logger
 from .default_snapshot import fill_default_task_snapshots
@@ -24,11 +16,22 @@ from .services import (
     script_removed_request,
 )
 
+if TYPE_CHECKING:
+    from auto_mas_core import (
+        CollectionChangeEvent,
+        ConfigCollection,
+        FieldChangeEvent,
+        ScriptEntry,
+        UserEntry,
+    )
+
 logger = get_logger("MFW 托管配置")
 
 
 def account_patch(user: UserEntry) -> dict[str, Any]:
     """提取保存补丁的显式字段，保留省略字段、空值和原有类型。"""
+    from auto_mas_core import ConfigGroup
+
     return {
         name: {field: group.__dict__[field] for field in group.model_fields_set}
         for name in user.model_fields_set
@@ -55,6 +58,7 @@ def bind_config_signals(
     client: Callable,
 ) -> Callable[[], None]:
     """启用时绑定，卸下类型后撤销；项目服务只接收独立的 UUID 与来源记录。"""
+    from auto_mas_core import config_manager
 
     async def on_script_add(
         sender: ConfigCollection, event: CollectionChangeEvent
