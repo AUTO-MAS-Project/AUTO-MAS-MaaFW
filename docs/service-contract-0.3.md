@@ -192,8 +192,8 @@ Spec（`desktop_*` 的 `spec`，替掉 `MaaFWDesktopGameSpec`，字段名不变�
 | `finish_start/_poll/_close` | 句柄，无 stop | `script_id`、`record`、`sync_group: bool` 必填；`owner`、`script_name`（`""`）；`round_started_at: float`（0） | 终态 `env_confirm_needed` | — | 三个专项收尾 |
 | `repair_start/_poll/_stop/_close` | 句柄 | `script_id`、`record`、`kind` 必填；`script_name`（`""`）；`already_checked`（false） | 终态 `checked_now`、`rerun: {line, title} \| null`；事件 `log`（带 `warning`） | — | 三个专项账号流程 |
 | `view_ensure_start/_poll/_close` | 句柄，无 stop | `script_id: str?`；`fallback_path`（`""`） | 终态 `root` | `invalid_managed`、`busy`、`import_failed`、`no_path` | 通用 MFW 外壳 |
-| `script_cloned_start/_poll/_close` | 句柄，无 stop | `source_id`、`target_id`、`owner`、`source_record` 必填 | 终态 `outcome: cloned` / 跳过 `occupied`、`follow_source_clone_unavailable` | `clone_failed` | 三个专项 `on_script_cloned` |
-| `script_removed_start/_poll/_close` | 句柄，无 stop | `script_id`、`owner` 必填 | 终态 `outcome: removed \| absent \| kept_other_owner`、`recorded_owner`、`view_path` | — | 三个专项 `on_script_removed` |
+| `script_cloned_start/_poll/_close` | 句柄，无 stop | `source_id`、`target_id`、`owner`、`source_record` 必填 | 终态 `outcome: cloned` / 跳过 `occupied`、`follow_source_clone_unavailable` | `clone_failed` | 托管复制提交后的项目副本处理 |
+| `script_removed_start/_poll/_close` | 句柄，无 stop | `script_id`、`owner` 必填 | 终态 `outcome: removed \| absent \| kept_other_owner`、`recorded_owner`、`view_path` | — | 托管删除提交后的项目清理 |
 
 属主登记：
 
@@ -218,9 +218,9 @@ Spec（`desktop_*` 的 `spec`，替掉 `MaaFWDesktopGameSpec`，字段名不变�
 
 `uid` 必填；`kind`（`""`，配置类名去掉 `Config`）；`order`（0）；`name: str?`；`source_path: str?`；`report: str | dict | null`；`source_version: str?`；`imported_at: ISO 字符串?`；`follow_source`（false）；`channel: str?`；`update_source: str?`；`auto_update_mode: str?`；`package_mode: str?`；`proxy_address: str?`（机密）；`mirror_cdk: str?`（机密）；`running`（false）。
 
-### 9.6 属主服务 `maafw.owner.<专项插件 id>.v1.*`（每个专项 8 个，专项提供、项目更新消费）
+### 9.6 属主服务 `maafw.owner.<专项插件 id>.v1.*`
 
-共用库 `owner_provides(plugin_id)` 生成 `provides_services` 那 8 项，`OwnerServiceMixin` 把它们接到 `ConfigOwner` 上；专项在 `on_enable` 里经 `owner_register(name, prefix)` 登记，前缀是 `maafw.owner.<专项插件 id>.v1`。没有 `contract.py`，请求按键取。
+共用库的 `owner_provides(plugin_id)` 生成专项提供的服务名，`OwnerServiceMixin` 实现对应操作。专项在 `on_enable` 中通过 `owner_register(name, prefix)` 向项目更新服务登记前缀。
 
 | 操作 | 种类 | 请求 | 出参 |
 | --- | --- | --- | --- |
@@ -231,6 +231,7 @@ Spec（`desktop_*` 的 `spec`，替掉 `MaaFWDesktopGameSpec`，字段名不变�
 | `project_mismatch` | 同步 | `project_root` | `message: str?` |
 | `lock` | async | `script_id` | `ticket: str?`（拿不到锁或不归本属主时 null） |
 | `unlock` | async | `script_id`、`ticket` | `{}` |
+| `project_ready` | async，可选 | `script_id` | 项目文件就绪后为该托管补齐空队列，返回 `ok`、`reason` 和 `detail`。旧属主可以省略此操作。 |
 | `write` | async | `script_id`、`patch`（键见下，键不在 = 不写）、`ticket?` | 成功 `{ok: true, reason: "", detail: ""}`；没写成 `{ok: false, reason: not_found \| rejected, detail, code, message}` |
 
 `patch` 认的键：`source_path`、`report`、`source_version`、`imported_at`、`channel`。专项写自己的托管时不经服务，直接用 `write_or_raise(owner, …, holds_lock=…)`；`holds_lock` 只是 Python 参数，经属主服务进来的写回用不了它。
