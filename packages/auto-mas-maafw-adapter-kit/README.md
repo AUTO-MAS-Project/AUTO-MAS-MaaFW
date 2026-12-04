@@ -14,14 +14,15 @@ AUTO-MAS 的 MFW 专项共用库：通用 MFW（`maafw_adapter`）、M9A（`m9a_
 | `maafw_adapter_kit.attempt_ledger`、`run_record`、`run_report`、`run_messages`、`run_notices`、`run_verdict`、`signal_notice`、`proxy_quota`、`run_settings`、`telemetry_project`、`host_client`、`device_state` | 账号流程的记账、判定、文案、信号聚合、代理次数、运行设置与宿主 / 模拟器胶水，从运行积木搬来，口径不变 |
 | `maafw_adapter_kit.option_secrets` | 任务选项里密码字段（PI `password: true`）的加解密：`prepare_user_task_snapshot`（保存前双写全局选项并加密）、`open_task_snapshot`（建计划前在内存里解密）、`seal_task_snapshot`、`DPAPI_SECRET_OPENER`、`MaaFWSecretError`、`SECRET_PREFIX`、`is_sealed_secret`；取账号快照原值的 `user_task_snapshot`、`script_task_snapshots` |
 | `maafw_adapter_kit.user_update` | `prepare_user_update(script, user, *, data)`：账号保存前准备任务快照补丁（只做加密；专项自己的整理在调用前做） |
-| `maafw_adapter_kit.default_snapshot` | `fill_default_task_snapshots`：空任务队列按项目默认（预设或默认勾选）写回；`prepare_user_read`、`initialize_user`、`is_empty_task_snapshot` |
+| `maafw_adapter_kit.config_signals` | `bind_config_signals` 订阅托管和账号变动，返回解除订阅的函数。项目导入完成后可调用 `fill_defaults` 补齐空队列。 |
+| `maafw_adapter_kit.default_snapshot` | `fill_default_task_snapshots` 按项目预设或默认勾选的任务填充空快照。已有队列继续保留。 |
 | `maafw_adapter_kit.backup_archive` | 配置恢复池：账号字段侧车（`mas` 池）与项目 `config/`（`native` 池）的归档、恢复、预览；`read_overlay_values`、`archive_mas_runtime_backup`、`archive_native_backup` 等 |
 
 ## 依赖与导入
 
 - 各模块顶层只导入 `auto-mas-maafw-interface` 与 `auto-mas-maafw-native`，离开宿主也能导入；不导入三块服务插件，跨插件的事都经 `services` 走服务调用。
 - 宿主 SDK（`auto_mas_core`：日志、DPAPI、`Config`、公共归档模块、进程作用域、通知）在函数体内取（`signal_notice`、`telemetry_project` 照搬来前的样子，还有两处直接取宿主 `app`，等 SDK 补门面）。真正调用时要在宿主里。
-- `auto-mas-core` 由宿主提供，不在 PyPI 上；和插件包一样写 `>=5.9.0b1,<6`。
+- 配套宿主提供 `auto-mas-core>=5.10.0b2,<6`。专项启用配置订阅前会检查集合事件的新增参数和配置补丁接口。
 
 ## 开发
 
