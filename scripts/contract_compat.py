@@ -933,6 +933,7 @@ def build_samples(root: Path) -> tuple[list[Sample], list[str], set[str]]:
                 {"script_id": "x", "source_path": "C:/project"},
                 provider_only=True,
             ),
+            Sample(f"{P}.get_icon", "读取项目图标", {"script_id": "x"}, provider_only=True),
         ]
     )
     wanted = set(s.ADAPTER_REQUIRES) | set(s.PROJECT_PEEK_OPS) | set(s.SHELL_IMPORT_OPS)

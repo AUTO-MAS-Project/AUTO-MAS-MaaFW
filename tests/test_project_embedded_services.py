@@ -12,7 +12,7 @@ from auto_mas_core.host.models_schema import (
     MaaFWEmbeddedSourceItem,
     MaaFWEmbeddedStatusData,
 )
-from maafw_project_update.api import embedded, routes
+from maafw_project_update.api import embedded, interface, routes
 from maafw_project_update.api.common import MaaFWApiReply
 from maafw_project_update.contract import PROJECT, SERVICE_NAMES
 from maafw_project_update.plugin import Plugin
@@ -21,6 +21,7 @@ PROVIDER = "maafw_project_update"
 LIST = f"{PROJECT}.list_embedded_sources"
 CLONE = f"{PROJECT}.clone_embedded"
 REIMPORT = f"{PROJECT}.reimport"
+GET_ICON = f"{PROJECT}.get_icon"
 
 
 def register_services(registry: ServiceRegistry) -> None:
@@ -77,16 +78,43 @@ async def test_registered_services_disappear_on_disable(monkeypatch):
     assert registry.get(LIST, []) == []
     assert registry.get(CLONE) is None
     assert registry.get(REIMPORT) is None
+    assert registry.get(GET_ICON) is None
 
     register_services(registry)
     assert await registry.get(LIST)() == {"ok": True, "data": []}
     assert callable(registry.get(CLONE))
     assert callable(registry.get(REIMPORT))
+    assert callable(registry.get(GET_ICON))
 
     registry.unregister_owner(PROVIDER)
     assert registry.get(LIST, []) == []
     assert registry.get(CLONE) is None
     assert registry.get(REIMPORT) is None
+    assert registry.get(GET_ICON) is None
+
+
+@pytest.mark.asyncio
+async def test_get_icon_returns_project_icon_path(monkeypatch, services, tmp_path):
+    path = tmp_path / "project" / "icon.png"
+    handler = AsyncMock(return_value=path)
+    monkeypatch.setattr(interface, "maafw_script_icon_file", handler)
+
+    result = await services.get(GET_ICON)({"script_id": "target"})
+
+    handler.assert_awaited_once_with("target")
+    assert result == {"ok": True, "path": str(path)}
+
+
+@pytest.mark.asyncio
+async def test_get_icon_returns_not_found_without_reason(monkeypatch, services, tmp_path):
+    path = tmp_path / "project" / "missing.png"
+    handler = AsyncMock(side_effect=FileNotFoundError(f"图标文件不存在: {path}"))
+    monkeypatch.setattr(interface, "maafw_script_icon_file", handler)
+
+    result = await services.get(GET_ICON)({"script_id": "target"})
+
+    handler.assert_awaited_once_with("target")
+    assert result == {"ok": False, "code": "not_found"}
 
 
 @pytest.mark.asyncio
@@ -182,6 +210,8 @@ async def test_reimport_returns_business_failure(monkeypatch, services):
         (LIST, {"script_id": []}, "script_id"),
         (CLONE, {"script_id": "target"}, "source_script_id"),
         (REIMPORT, {"script_id": "target", "source_path": ""}, "source_path"),
+        (GET_ICON, {}, "script_id"),
+        (GET_ICON, {"script_id": 42}, "script_id"),
     ],
 )
 async def test_embedded_services_validate_input(services, service, request_data, field):

@@ -16,7 +16,7 @@ MFW 插件族的「项目更新」服务插件（插件标识 `maafw_project_upd
 三个专项共用的配置胶水（默认任务快照、选项密码、账号更新准备、备份归档、属主入口）0.1.0 放在本包
 `glue/` 下，之后搬进了库 `auto-mas-maafw-adapter-kit`（`maafw_adapter_kit`）。
 
-对外服务按操作拆分为 `maafw.project.v1.<操作>`（33 个）与 `maafw.project_update.v1.<操作>`
+对外服务按操作拆分为 `maafw.project.v1.<操作>`（37 个）与 `maafw.project_update.v1.<操作>`
 （13 个），属主经 `maafw.project.v1.owner_register(name, prefix)` / `owner_unregister(name)` 登记与撤销。
 依赖 agent 环境插件的 15 个 `maafw.agent_env.v1.<操作>`。
 

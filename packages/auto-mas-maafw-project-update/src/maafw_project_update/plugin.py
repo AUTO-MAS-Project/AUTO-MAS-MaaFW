@@ -43,7 +43,7 @@ logger = get_logger("MFW 项目更新插件")
 class Plugin(ProjectServices, ExtensionPlugin):
     """项目副本、视图、导入更新与维护清理。
 
-    服务：``maafw.project.v1.<操作>``（36 个）与 ``maafw.project_update.v1.<操作>``（13 个），实现在
+    服务：``maafw.project.v1.<操作>``（37 个）与 ``maafw.project_update.v1.<操作>``（13 个），实现在
     ``host/project_services.py``。三个专项经 ``owner_register(name, prefix)`` 登记属主。
     """
 

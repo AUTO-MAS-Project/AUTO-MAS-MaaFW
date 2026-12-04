@@ -2,7 +2,7 @@
 #   Copyright © 2025-2026 AUTO-MAS Team
 #   SPDX-License-Identifier: AGPL-3.0-or-later
 
-"""项目（``maafw.project.v1.*``，36 个）与项目更新（``maafw.project_update.v1.*``，13 个）服务的请求契约。
+"""项目（``maafw.project.v1.*``，37 个）与项目更新（``maafw.project_update.v1.*``，13 个）服务的请求契约。
 
 口径见 MFW 服务化实施方案 §2.2、§3.3（细节照同目录 ``契约-maafw_project_update.md``）：
 
@@ -76,7 +76,7 @@ class OwnerUnregisterRequest(_Request):
 
 
 class ScriptRequest(_Request):
-    """``managed_find`` / ``project_peek`` / ``run_reserve``：只带托管 id。"""
+    """``managed_find`` / ``get_icon`` / ``project_peek`` / ``run_reserve``：只带托管 id。"""
 
     script_id: str
 
@@ -233,6 +233,7 @@ REQUEST_MODELS: dict[str, type[_Request]] = {
     f"{PROJECT}.list_embedded_sources": EmbeddedSourcesRequest,
     f"{PROJECT}.clone_embedded": EmbeddedCloneRequest,
     f"{PROJECT}.reimport": EmbeddedReimportRequest,
+    f"{PROJECT}.get_icon": ScriptRequest,
     f"{PROJECT}.project_context": ProjectContextRequest,
     f"{PROJECT}.project_peek": ScriptRequest,
     f"{PROJECT}.run_reserve": ScriptRequest,

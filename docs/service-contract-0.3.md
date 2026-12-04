@@ -3,7 +3,7 @@
 三块服务插件（agent 环境 `maafw_agent_env`、运行 `maafw_runner`、项目更新 `maafw_project_update`）对外只经「服务」提供功能；三个专项（通用 MFW、M9A、MSS）与两块服务插件之间互调都走这里列的服务名，不再直接导入别的插件包。本文是这些服务的契约，从 0.3.0（服务化之后的第一版）起生效。
 
 - 依据是代码，不是设计稿：请求字段取自三份 `contract.py`（`packages/*/src/*/contract.py`，每个操作一个 pydantic 模型），句柄、事件、取消、忙重试取自解析库 `maafw_interface.service_calls`，出参与失败 code 取自各块的 `host/services.py`（项目更新是 `host/project_services.py`），调用方一侧取自专项共用库 `maafw_adapter_kit.services` 与 `owner_entry`。设计稿是 AUTO-MAS 工作区的《MFW 服务化实施方案》§2–§3，和代码不一致的地方以代码为准，差异列在文末。
-- 操作清单是从三块插件类的 `provides_services` 实际求出来的（agent 环境 22 个、运行 29 个、项目 36 个加项目更新 13 个），与三份 `contract.py` 的 `REQUEST_MODELS` 逐个相同。改契约时两边一起改，再跑 `scripts/contract_compat.py`（见 §8）。
+- 操作清单是从三块插件类的 `provides_services` 实际求出来的（agent 环境 22 个、运行 29 个、项目 37 个加项目更新 13 个），与三份 `contract.py` 的 `REQUEST_MODELS` 逐个相同。改契约时两边一起改，再跑 `scripts/contract_compat.py`（见 §8）。
 - **0.2 的分发式整名 0.3.0 不带**：`maafw.runner.v1`、`maafw.agent_env.v1`、`maafw.project.v1` 这三个「一个服务名、`call(op, …)` 分发」的旧入口已删，0.3.0 的插件不登记它们，调用方不许再用。版本号走各块的 `version` 操作。
 
 ## 1. 服务名
@@ -172,7 +172,7 @@ Spec（`desktop_*` 的 `spec`，替掉 `MaaFWDesktopGameSpec`，字段名不变�
 - `account_busy` 只表示「同一账号同一族作业已有一个没结束」；`account_close` 从不回它。
 - 停用拦截：「MFW 运行积木还有 N 个运行没有结束，请先停止任务再操作」，N 数有在途作业（含已脱手、还在跑的 `desktop_quit`、`pretask_kill`）的账号。
 
-### 9.3 项目 `maafw.project.v1.*`（36 个）
+### 9.3 项目 `maafw.project.v1.*`（37 个）
 
 提供方 `maafw_project_update`。`requires`：`maafw.agent_env.v1.runtime_route`、`storage_info`、`env_lookup`、`prepare_start/_poll/_stop/_close`、`trial_start/_poll/_stop/_close`、`reconcile_start/_poll/_close`、`cache_prune`（15 个）。属主服务不写进 `requires`，按登记的前缀每次现取。
 
@@ -185,6 +185,7 @@ Spec（`desktop_*` 的 `spec`，替掉 `MaaFWDesktopGameSpec`，字段名不变�
 | `list_embedded_sources` | async | `script_id: str?`（缺省 null，指定时排除该托管） | `data: [{scriptId, name, type, projectName, version, busy}]`，没有候选回 `[]` | — | 项目来源选择 |
 | `clone_embedded` | async | `script_id`、`source_script_id` 必填，均为非空字符串 | `message`、`data`（`MaaFWEmbeddedStatusData` 的 JSON 形状） | `clone_failed` | 用户复用已有托管项目 |
 | `reimport` | async | `script_id`、`source_path` 必填，均为非空字符串 | `message`、`data`（同 `clone_embedded`） | `import_failed` | 用户导入、换来源或重新导入 |
+| `get_icon` | async | `script_id: str` 必填 | `{ok: true, path}`，`path` 为已校验的项目副本内图标文件绝对路径字符串 | `{ok: false, code: "not_found"}` | 宿主项目图标门面（列表、创建、编辑器） |
 | `project_context` | async | `record` 必填；`with_view_import_check`（false） | `auto_update_mode`、`proxy_url`（机密）、`follow_source`、`source_form`、`channel`、`shell_hint`、`view_dir`、`view_imported_from_source` | — | 三个专项 |
 | `project_peek` | async | `script_id` 必填 | `reserved`、`updating`、`switching`、`skip: {reason, message} \| null` | — | M9A 外壳 |
 | `run_reserve` | async | `script_id` 必填 | `key` | 跳过 `updating`、`occupied` | 三个专项账号流程 |
@@ -201,6 +202,8 @@ Spec（`desktop_*` 的 `spec`，替掉 `MaaFWDesktopGameSpec`，字段名不变�
 这三个项目副本服务与 `/maafw/embedded/sources`、`/maafw/embedded/clone`、`/maafw/embedded/reimport` 共用业务处理函数。`data` 字段沿用对应 HTTP 响应的数据形状。复用或导入被业务拒绝时，`message` 保留原响应的具体原因，`detail.http_code` 保留原响应中的业务状态码。旧 HTTP 端点继续可用。
 
 宿主调用方每次经 `Plugin.services.get` 查找这三个服务。插件缺席、停用或版本过旧时，注册表查不到服务。列候选的调用方回 `[]`，复用和导入的调用方明确提示「请安装并启用支持此操作的 MFW 项目更新插件」。新服务的登记先于宿主调用方切换。
+
+`get_icon` 复用 `maafw_script_icon_file`。取不到图标时具体原因只记插件 debug 日志。旧 HTTP `GET /api/scripts/maafw/icon` 继续保留。宿主项目图标门面查不到服务或收到 `not_found` 时返回 HTTP 404「项目图标不存在」。
 
 属主登记：
 

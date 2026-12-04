@@ -2,7 +2,7 @@
 #   Copyright © 2025-2026 AUTO-MAS Team
 #   SPDX-License-Identifier: AGPL-3.0-or-later
 
-"""项目（``maafw.project.v1.*``，33 个）与项目更新（``maafw.project_update.v1.*``，13 个）服务操作，混进插件类。
+"""项目（``maafw.project.v1.*``，37 个）与项目更新（``maafw.project_update.v1.*``，13 个）服务操作，混进插件类。
 
 契约见 MFW 服务化实施方案 §3.3（细节照同目录 ``契约-maafw_project_update.md``）。这里只是包装：打开、
 更新、环境确认、收尾、预下载、发现都在作业里各建一份 ``MaaFWProjectSession`` 照原样跑，预约、修复、
@@ -399,6 +399,19 @@ class ProjectServices:
 
         reply = await reimport_embedded(parsed.script_id, parsed.source_path)
         return _embedded_status_result(reply, "import_failed")
+
+    async def project_get_icon(self, request: Any = None) -> dict[str, Any]:
+        parsed, failure = self._parse(f"{contract.PROJECT}.get_icon", request)
+        if failure is not None:
+            return failure
+        from ..api.interface import maafw_script_icon_file
+
+        try:
+            path = await maafw_script_icon_file(parsed.script_id)
+        except FileNotFoundError as exc:
+            _logger().debug(f"MFW 项目图标取不到: scriptId={parsed.script_id}, 原因: {exc}")
+            return {"ok": False, "code": "not_found"}
+        return {"ok": True, "path": str(path)}
 
     async def project_managed_find(self, request: Any = None) -> dict[str, Any]:
         parsed, failure = self._parse(f"{contract.PROJECT}.managed_find", request)
