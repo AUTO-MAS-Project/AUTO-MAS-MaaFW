@@ -103,6 +103,12 @@ class ServiceOwnerEntry:
         self.prefix = prefix
         self._services = services
 
+    async def project_ready(self, script_id: str) -> None:
+        """新属主在项目导入完成后补默认队列；旧属主可继续处理项目。"""
+        service = self._services.get(f"{self.prefix}.project_ready")
+        if service is not None:
+            await service({"script_id": script_id})
+
     def available(self) -> bool:
         """属主服务此刻登记着（按 ``list`` 看）。"""
 

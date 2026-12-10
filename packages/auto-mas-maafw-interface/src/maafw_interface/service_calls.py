@@ -164,10 +164,12 @@ async def call_service(
     interval: float = BUSY_RETRY_INTERVAL_SECONDS,
     fuse: float = BUSY_RETRY_FUSE_SECONDS,
     clock: Callable[[], float] = time.monotonic,
+    **service_kwargs: Any,
 ) -> Any:
     """调一次服务（同步或异步方法都行），提供方暂停准入时退避重试，每次尝试都重新 ``require``。
 
     提供方方法收一个字典参数；返回值原样交回。提供方自己抛的别的异常原样上抛（那是它的 bug）。
+    ``service_kwargs`` 只向方法薄传递本进程借用资源，不保存或管理其生命周期。
     调用方被取消时 ``CancelledError`` 照常穿出，不再重试。
     """
 
@@ -175,7 +177,7 @@ async def call_service(
     while True:
         method = require_service(resolver, name)
         try:
-            value = method(_payload(request))
+            value = method(_payload(request), **service_kwargs)
             if inspect.isawaitable(value):
                 value = await value
             return value
@@ -401,7 +403,9 @@ class ServiceOperation:
             _BACKGROUND.add(self._stop_task)
             self._stop_task.add_done_callback(_background_done)
 
-    async def run(self, request: Mapping[str, Any] | None = None) -> dict[str, Any]:
+    async def run(
+        self, request: Mapping[str, Any] | None = None, **start_kwargs: Any
+    ) -> dict[str, Any]:
         self._loop = asyncio.get_running_loop()
         start_task = asyncio.ensure_future(
             call_service(
@@ -409,6 +413,7 @@ class ServiceOperation:
                 f"{self.family}_start",
                 request,
                 **self._call_options,
+                **start_kwargs,
             )
         )
         try:

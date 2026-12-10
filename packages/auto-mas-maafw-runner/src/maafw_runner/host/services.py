@@ -10,8 +10,8 @@
   它们的事件交给本账号当前在跑的那个作业；``account_close`` 总是成功，账号下还有作业时延后到最后一个
   作业结束再丢（§2.3、§11 R4）。同一账号同一族作业同时只能有一个（``account_busy``）。
 - 长操作用解析库 ``service_calls.HandleTable``：作业任务在 ``*_start`` 这次调用里
-  ``asyncio.create_task`` 建，读得到调用方的 ``current_process_scope``、``desktop_process_target``、
-  ``current_game_session``；不能用 ``background_tasks.spawn``（它换成脱离作用域的上下文）。
+  ``asyncio.create_task`` 建，读得到调用方的 ``current_process_scope`` 和 ``desktop_process_target``。
+  设备由调用方以显式参数借用；不能用 ``background_tasks.spawn``（它换成脱离作用域的上下文）。
 - ``_stop``（``desktop_launch``、``pretask``、``plan`` 三族）取消作业任务，走原来调用方被取消时的
   同一条 ``CancelledError`` 路径；另外三族的清理不许中途放弃，不登记 ``_stop``，退出时的「置停止」也不取消它们。
 
@@ -309,18 +309,13 @@ class RunnerServices:
         return {"opened": bool(desktop.opened), "started_at": desktop.started_at}
 
     @staticmethod
-    async def _emulator(emulator_id: str) -> Any:
-        """在这次调用里取模拟器入口（同专项：``GameManager.get_emulator_instance``，取不到当没有）。"""
-
-        if not emulator_id or emulator_id.strip() in ("", "-"):
+    def _emulator(device: Any) -> Any:
+        """[即将移除][兼容旧专项] 借用显式 handle 提供旧查询，不取得释放权。"""
+        if device is None:
             return None
-        try:
-            from auto_mas_core.host.core import GameManager
+        from auto_mas_core.host.task_game import BoundEmulator
 
-            return await GameManager.get_emulator_instance(emulator_id)
-        except Exception as exc:  # noqa: BLE001 - 缺模拟器按没有继续，同专项
-            logger.debug(f"MFW 运行插件取模拟器实例失败，按无模拟器继续：{exc}")
-            return None
+        return BoundEmulator(device)
 
     @staticmethod
     def _process_scope() -> Any:
@@ -401,7 +396,9 @@ class RunnerServices:
             "error": describe_desktop_launch_error(spec) if managed else None,
         }
 
-    async def device_adb_path(self, request: Any = None) -> dict[str, Any]:
+    async def device_adb_path(
+        self, request: Any = None, *, device: Any = None
+    ) -> dict[str, Any]:
         parsed, failure = self._parse("device_adb_path", request)
         if failure is not None:
             return failure
@@ -410,7 +407,7 @@ class RunnerServices:
         from .device_config import resolve_adb_path, resolve_login_adb_path
 
         events = _EventLog()
-        emulator = await self._emulator(parsed.emulator_id)
+        emulator = self._emulator(device)
         host_adb_path = parsed.host_adb_path
         if host_adb_path is None:
             # 原函数只拿 device_info 在日志里写标题
@@ -439,7 +436,9 @@ class RunnerServices:
             "events": events.events,
         }
 
-    async def device_adb_config(self, request: Any = None) -> dict[str, Any]:
+    async def device_adb_config(
+        self, request: Any = None, *, device: Any = None
+    ) -> dict[str, Any]:
         parsed, failure = self._parse("device_adb_config", request)
         if failure is not None:
             return failure
@@ -453,7 +452,7 @@ class RunnerServices:
         )
 
         events = _EventLog()
-        emulator = await self._emulator(parsed.emulator_id)
+        emulator = self._emulator(device)
         if parsed.profile is not None:
             profile = MaaFWAdbControlProfile(
                 parsed.profile.emulator_type,
@@ -869,7 +868,9 @@ class RunnerServices:
     # 跑一份计划
     # ------------------------------------------------------------------
 
-    async def plan_start(self, request: Any = None) -> dict[str, Any]:
+    async def plan_start(
+        self, request: Any = None, *, device: Any = None
+    ) -> dict[str, Any]:
         parsed, failure = self._parse("plan_start", request)
         if failure is not None:
             return failure
@@ -923,11 +924,7 @@ class RunnerServices:
             game_started_at = account.desktop.started_at
         else:
             game_started_at = parsed.game_started_at
-        avd_emulator = (
-            await self._emulator(parsed.avd.emulator_id)
-            if parsed.avd is not None
-            else None
-        )
+        avd_emulator = self._emulator(device) if parsed.avd is not None else None
         run_request = MaaFWPlanRunRequest(
             project_path=Path(parsed.project_path),
             plan=plan,

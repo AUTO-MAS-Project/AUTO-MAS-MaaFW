@@ -188,13 +188,13 @@ FAMILY_CANCEL_RULES: dict[str, str] = {
     AGENT_ENV_TRIAL: CANCEL_WAIT_DONE,
     AGENT_ENV_RECONCILE: CANCEL_DETACH,
     PROJECT_OPEN: CANCEL_GRACE,
-    PROJECT_CONFIRM: CANCEL_GRACE,
+    PROJECT_CONFIRM: CANCEL_WAIT_DONE,
     PROJECT_REPAIR: CANCEL_HAND_OVER,
     PROJECT_FINISH: CANCEL_DETACH,
     PROJECT_VIEW_ENSURE: CANCEL_DETACH,
     PROJECT_SCRIPT_CLONED: CANCEL_DETACH,
     PROJECT_SCRIPT_REMOVED: CANCEL_DETACH,
-    PROJECT_UPDATE_UPDATE: CANCEL_GRACE,
+    PROJECT_UPDATE_UPDATE: CANCEL_WAIT_DONE,
     PROJECT_UPDATE_PREFETCH: CANCEL_GRACE,
     PROJECT_UPDATE_DISCOVER: CANCEL_GRACE,
 }
@@ -478,14 +478,19 @@ class ServiceClient:
             + ("ok" if reply.ok else f"失败 {reply.code}")
         )
 
-    async def call(self, name: str, request: Mapping[str, Any] | None = None) -> Reply:
+    async def call(
+        self,
+        name: str,
+        request: Mapping[str, Any] | None = None,
+        **service_kwargs: Any,
+    ) -> Reply:
         """调一次服务（异步或同步方法都行）。提供方暂停准入时退避重试；拿不到服务回
         ``service_unavailable`` 的 :class:`Reply`；提供方自己的 bug（直接抛异常）原样上抛。"""
 
         payload = _request(request)
         started = time.monotonic()
         try:
-            value = await call_service(self._source, name, payload)
+            value = await call_service(self._source, name, payload, **service_kwargs)
         except ServiceUnavailable as exc:
             reply = _unavailable_reply(name, exc)
         else:
@@ -656,11 +661,13 @@ class Operation:
             reason = None
         self._operation.request_stop(reason)
 
-    async def run(self, request: Mapping[str, Any] | None = None) -> Reply:
+    async def run(
+        self, request: Mapping[str, Any] | None = None, **start_kwargs: Any
+    ) -> Reply:
         payload = _request(request)
         if self.stop_requested and self.family in STOP_REQUESTED_FAMILIES:
             payload["stop_requested"] = True
-        value = await self._operation.run(payload)
+        value = await self._operation.run(payload, **start_kwargs)
         return Reply.from_result(value, name=self.family)
 
 

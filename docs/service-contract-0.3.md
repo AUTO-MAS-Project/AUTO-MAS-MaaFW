@@ -17,6 +17,7 @@
 ## 2. 请求
 
 - 请求是只含 JSON 值的 `dict`：路径一律字符串；发方负责把模型、路径、元组、时刻转成 JSON 值（共用库的请求构造函数都这样做），收方负责还原成内部类型。请求为 `None` 时按 `{}` 处理。
+- `device_adb_path`、`device_adb_config`、`plan_start` 另以关键字参数 `device` 借用调用方的 `DeviceHandle | None`，不放进 JSON 请求，不序列化或记录凭据。服务只使用该显式绑定，不按游戏 ID 查找隐式设备，不订阅或释放；调用方等作业及取消收尾结束后，仍由原申请层释放。`Operation.run(request, device=device)` 只将该参数交给启动方法，轮询、停止和关闭仍使用原作业句柄。
 - 时刻：带时区的时刻出 ISO 8601 字符串（`datetime.isoformat()`，空值 `null`）——托管记录的 `imported_at`，项目 `open_start` / `update_start` 的 `round_started_at`。下面几处是**数字**（秒），照原接口保留，不是 ISO 字符串：运行 `account_open.run_started_at`（`time.time()`）、`plan_start.game_started_at`、`plan_start.task_deadlines`（宿主进程里的 `time.monotonic()` 截止时刻，两边同一进程）、项目 `finish_start.round_started_at`，以及 `device_adb_config.emulator_process.process_started_at`。
 - 校验：每个提供方在自己的 `contract.py` 里用 pydantic 校验，`extra="ignore"`（顶层与嵌套的请求模型都是）、`hide_input_in_errors=True`。多出来的键忽略，服务层只按键名记一条 debug，**不记值**。
 - **不许把请求写进日志**：请求里有解密后的任务密码（`plan_start.run_secrets`、`plan` 里的选项）、代理凭据（`proxy_url`、`record.proxy_address`）、Mirror 酱 CDK（`record.mirror_cdk`）。调用方客户端每次调用只记服务名、耗时与 `ok` / `code`。
@@ -196,8 +197,8 @@ Spec（`desktop_*` 的 `spec`，替掉 `MaaFWDesktopGameSpec`，字段名不变�
 | `finish_start/_poll/_close` | 句柄，无 stop | `script_id`、`record`、`sync_group: bool` 必填；`owner`、`script_name`（`""`）；`round_started_at: float`（0） | 终态 `env_confirm_needed` | — | 三个专项收尾 |
 | `repair_start/_poll/_stop/_close` | 句柄 | `script_id`、`record`、`kind` 必填；`script_name`（`""`）；`already_checked`（false） | 终态 `checked_now`、`rerun: {line, title} \| null`；事件 `log`（带 `warning`） | — | 三个专项账号流程 |
 | `view_ensure_start/_poll/_close` | 句柄，无 stop | `script_id: str?`；`fallback_path`（`""`） | 终态 `root` | `invalid_managed`、`busy`、`import_failed`、`no_path` | 通用 MFW 外壳 |
-| `script_cloned_start/_poll/_close` | 句柄，无 stop | `source_id`、`target_id`、`owner`、`source_record` 必填 | 终态 `outcome: cloned` / 跳过 `occupied`、`follow_source_clone_unavailable` | `clone_failed` | 三个专项 `on_script_cloned` |
-| `script_removed_start/_poll/_close` | 句柄，无 stop | `script_id`、`owner` 必填 | 终态 `outcome: removed \| absent \| kept_other_owner`、`recorded_owner`、`view_path` | — | 三个专项 `on_script_removed` |
+| `script_cloned_start/_poll/_close` | 句柄，无 stop | `source_id`、`target_id`、`owner`、`source_record` 必填 | 终态 `outcome: cloned` / 跳过 `occupied`、`follow_source_clone_unavailable` | `clone_failed` | 托管复制提交后的项目副本处理 |
+| `script_removed_start/_poll/_close` | 句柄，无 stop | `script_id`、`owner` 必填 | 终态 `outcome: removed \| absent \| kept_other_owner`、`recorded_owner`、`view_path` | — | 托管删除提交后的项目清理 |
 
 这三个项目副本服务与 `/maafw/embedded/sources`、`/maafw/embedded/clone`、`/maafw/embedded/reimport` 共用业务处理函数。`data` 字段沿用对应 HTTP 响应的数据形状。复用或导入被业务拒绝时，`message` 保留原响应的具体原因，`detail.http_code` 保留原响应中的业务状态码。旧 HTTP 端点继续可用。
 
@@ -228,9 +229,9 @@ Spec（`desktop_*` 的 `spec`，替掉 `MaaFWDesktopGameSpec`，字段名不变�
 
 `uid` 必填；`kind`（`""`，配置类名去掉 `Config`）；`order`（0）；`name: str?`；`source_path: str?`；`report: str | dict | null`；`source_version: str?`；`imported_at: ISO 字符串?`；`follow_source`（false）；`channel: str?`；`update_source: str?`；`auto_update_mode: str?`；`package_mode: str?`；`proxy_address: str?`（机密）；`mirror_cdk: str?`（机密）；`running`（false）。
 
-### 9.6 属主服务 `maafw.owner.<专项插件 id>.v1.*`（每个专项 8 个，专项提供、项目更新消费）
+### 9.6 属主服务 `maafw.owner.<专项插件 id>.v1.*`
 
-共用库 `owner_provides(plugin_id)` 生成 `provides_services` 那 8 项，`OwnerServiceMixin` 把它们接到 `ConfigOwner` 上；专项在 `on_enable` 里经 `owner_register(name, prefix)` 登记，前缀是 `maafw.owner.<专项插件 id>.v1`。没有 `contract.py`，请求按键取。
+共用库的 `owner_provides(plugin_id)` 生成专项提供的服务名，`OwnerServiceMixin` 实现对应操作。专项在 `on_enable` 中通过 `owner_register(name, prefix)` 向项目更新服务登记前缀。
 
 | 操作 | 种类 | 请求 | 出参 |
 | --- | --- | --- | --- |
@@ -241,6 +242,7 @@ Spec（`desktop_*` 的 `spec`，替掉 `MaaFWDesktopGameSpec`，字段名不变�
 | `project_mismatch` | 同步 | `project_root` | `message: str?` |
 | `lock` | async | `script_id` | `ticket: str?`（拿不到锁或不归本属主时 null） |
 | `unlock` | async | `script_id`、`ticket` | `{}` |
+| `project_ready` | async，可选 | `script_id` | 项目文件就绪后为该托管补齐空队列，返回 `ok`、`reason` 和 `detail`。旧属主可以省略此操作。 |
 | `write` | async | `script_id`、`patch`（键见下，键不在 = 不写）、`ticket?` | 成功 `{ok: true, reason: "", detail: ""}`；没写成 `{ok: false, reason: not_found \| rejected, detail, code, message}` |
 
 `patch` 认的键：`source_path`、`report`、`source_version`、`imported_at`、`channel`。专项写自己的托管时不经服务，直接用 `write_or_raise(owner, …, holds_lock=…)`；`holds_lock` 只是 Python 参数，经属主服务进来的写回用不了它。

@@ -2,8 +2,8 @@
 
 运行这一侧对外的「设备配置」调用：通用 MFW 与各专项的流程各自调这里的函数，不经任务类。
 参数一律是普通数据（模拟器 uid、地址、ADB 路径、配置里的原值、interface 的控制器模型）；
-要模拟器能力时，按 uid 调宿主现有的设备入口（``app.task.game.BoundEmulator``，参数名
-``emulator``）。缓存归调用方：ADB 地址、路径与控制档案的缓存（``MaaFWAdbDeviceState``）和
+要模拟器能力时，借用调用方显式传入的设备兼容入口（``BoundEmulator``，参数名
+``emulator``），不按 uid 查找隐式设备。缓存归调用方：ADB 地址、路径与控制档案的缓存（``MaaFWAdbDeviceState``）和
 认游戏包名（``choose_game_package``）只在专项进程里用，在专项共用库 ``maafw_adapter_kit.device_state``。
 
 不在这里做：开关模拟器、桌面游戏启停、登录与游戏更新钩子、起 worker。ModAVD 的 MaaFramework
@@ -550,23 +550,19 @@ def mumu_maafw_adb_extra(
 
 
 def adb_ready_timeout(emulator: Any) -> int | None:
-    """按该模拟器自己的 Info.MaxWaitTime 决定等 adb 的耐心。
+    """直接读绑定模拟器的 info.max_wait_time，决定等 adb 的耐心。
 
     LDPlayer.open() 在 in_android==1 之后只 sleep 3 秒就返回「启动完成」
     （不传 package_name 时不走 30 秒分支），此时 Android 里的 adbd 常常还
     没起来。第一层把等待交给项目外壳，内置运行这条等待是唯一的缓冲，
     插件版固定 30 秒在冷启动的雷电上不够用。
 
-    取不到模拟器配置时返回 None，由 runner 用自己的常量兜底。
+    没有借用模拟器时返回 None，由 runner 用自己的常量兜底。
     """
 
-    config = getattr(emulator, "config", None) if emulator is not None else None
-    if config is None:
+    if emulator is None:
         return None
-    try:
-        value = int(config.Info.MaxWaitTime)
-    except Exception:  # noqa: BLE001 - 取不到就交给 runner 兜底
-        return None
+    value = emulator.control.config.info.max_wait_time
     return value if value > 0 else None
 
 
