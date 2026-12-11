@@ -388,6 +388,10 @@ async def probe_mirror_full_downloads(
 
     async def probe(mirror: tuple[str, str]) -> tuple[tuple[str, str], float] | None:
         started = time.perf_counter()
+        headers_at = started
+        first_byte_at = None
+        first_chunk_bytes = 0
+        prefix = bytearray()
         received = 0
         try:
             async with asyncio.timeout(MIRROR_PROBE_TIMEOUT):
@@ -407,13 +411,20 @@ async def probe_mirror_full_downloads(
                         _reject_unexpected_total(
                             _content_length(response), package_size
                         )
-                        async for chunk in response.aiter_bytes(
-                            chunk_size=min(CHUNK_SIZE, sample_size)
-                        ):
-                            if received == 0 and not chunk.startswith(b"PK\x03\x04"):
+                        headers_at = time.perf_counter()
+                        async for chunk in response.aiter_bytes():
+                            if not chunk:
+                                continue
+                            if first_byte_at is None:
+                                first_byte_at = time.perf_counter()
+                                first_chunk_bytes = min(len(chunk), sample_size)
+                            if len(prefix) < 4:
+                                prefix.extend(chunk[: 4 - len(prefix)])
+                            if not b"PK\x03\x04".startswith(prefix):
                                 return None
-                            received += len(chunk)
+                            received += min(len(chunk), sample_size - received)
                             if received >= sample_size:
+                                finished = time.perf_counter()
                                 break
                         else:
                             return None
@@ -421,12 +432,27 @@ async def probe_mirror_full_downloads(
         except TimeoutError:
             if received < MIRROR_PROBE_MIN_BYTES:
                 return None
+            finished = time.perf_counter()
         except (httpx.HTTPError, ValueError, RuntimeError):
             return None
-        if not received:
+        if first_byte_at is None:
             return None
-        elapsed = time.perf_counter() - started
-        return mirror, elapsed * package_size / received
+        if received == package_size:
+            return mirror, finished - started
+        if received == first_chunk_bytes:
+            # 整段样本一次交付，无法单独量出首块内的传输速度。
+            first_byte_at = headers_at
+            first_chunk_bytes = 0
+        transfer_seconds = finished - first_byte_at
+        if transfer_seconds <= 0:
+            return None
+        return mirror, (
+            first_byte_at
+            - started
+            + transfer_seconds
+            * (package_size - first_chunk_bytes)
+            / (received - first_chunk_bytes)
+        )
 
     async with httpx.AsyncClient(proxy=proxy, follow_redirects=False) as client:
         results = await asyncio.gather(*(probe(mirror) for mirror in alternates))

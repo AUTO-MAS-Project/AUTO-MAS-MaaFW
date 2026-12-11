@@ -112,20 +112,23 @@ class RangeMirrorSpeedGuard(RangeSpeedGuard):
 
     def observe(self, reader: RangeHTTPReader) -> None:
         received, seconds = reader.received, reader.network_seconds
-        if self.planned_total is None or received <= 0 or seconds <= 0:
+        if received <= 0 or seconds <= 0:
             return
-        remaining = self.planned_total - received
-        if remaining <= 0:
+        remaining = (
+            None if self.planned_total is None else self.planned_total - received
+        )
+        if remaining is not None and remaining <= 0:
             return
         if seconds < self.min_seconds and received < self.min_bytes:
             return
-        direct_eta = remaining * seconds / received
+        direct_eta = None if remaining is None else remaining * seconds / received
         if self._probe is None:
-            if seconds + direct_eta <= self.budget and seconds <= self.hard_limit:
+            over_budget = direct_eta is not None and seconds + direct_eta > self.budget
+            if not over_budget and seconds <= self.hard_limit:
                 return
             self._send_log("GitHub 直连增量偏慢，正在测速加速镜像，期间继续下载增量")
             self._probe = self._start_probe()
-        if not self._probe.done():
+        if direct_eta is None or not self._probe.done():
             return
         try:
             measured = self._probe.result()
@@ -138,8 +141,11 @@ class RangeMirrorSpeedGuard(RangeSpeedGuard):
                 self._reported = True
             return
         mirror, full_eta = measured
+        stage = (
+            "读取 GitHub ZIP 目录" if self.phase == "读文件目录" else "GitHub 直连增量"
+        )
         comparison = (
-            f"GitHub 直连增量预计还要 {format_duration(direct_eta)}，"
+            f"{stage}预计还要 {format_duration(direct_eta)}，"
             f"镜像 {mirror[0]} 下载全量包预计要 {format_duration(full_eta)}"
         )
         if full_eta < direct_eta:
@@ -348,10 +354,19 @@ def open_range_delta(
             ),
             on_chunk=speed_guard.observe if speed_guard is not None else None,
         )
+        if speed_guard is not None:
+            speed_guard.phase = "读文件目录"
+            directory_bytes = _central_directory_bytes(reader)
+            if directory_bytes is not None:
+                # 目录是增量下载必经的步骤。仅当读完目录都比镜像整包慢时才提前切换。
+                speed_guard.planned_total = reader.received + directory_bytes
+                speed_guard.observe(reader)
         try:
             archive = zipfile.ZipFile(reader)  # type: ignore[arg-type]
         except zipfile.BadZipFile as exc:
             raise RangeDeltaUnavailable(f"发行包的文件目录读不了：{exc}") from exc
+        if speed_guard is not None:
+            speed_guard.planned_total = None
         interface_rel, infos = package_entries(archive)
         _check_layout(archive, interface_rel, infos)
         try:
@@ -450,6 +465,7 @@ def open_range_delta(
             )
         if speed_guard is not None:
             # 比对完成后才知道增量总传输量。读文件目录的网络耗时计入测速样本。
+            speed_guard.phase = "按需下载"
             speed_guard.planned_total = delta.planned_bytes
             speed_guard.observe(reader)
         return delta
@@ -553,6 +569,47 @@ def _missing_block_bytes(
             missing += min(size, (index + 1) * block_size) - index * block_size
             have.add(index)
     return missing
+
+
+def _central_directory_bytes(reader: RangeHTTPReader) -> int | None:
+    """读到包尾的结束记录（zip64 时连同 zip64 结束记录）后，读中央目录还要发多少字节。
+
+    zipfile 读中央目录是一次 ``read(大小)``，读取器把缺的块合成一个 Range 请求，中途只有
+    逐块的 ``on_chunk``：速度保护在那里按这个数估「读完目录还要多久」。用的是标准库的
+    ``zipfile._EndRecData``（ZipFile 自己也是先调它），读过的包尾块留在缓存里不重读。
+    读不出来返回 None（那就只有硬上限管着，ZipFile 随后会照常报错）。
+    """
+
+    end_record = getattr(zipfile, "_EndRecData", None)
+    size_index = getattr(zipfile, "_ECD_SIZE", None)
+    location_index = getattr(zipfile, "_ECD_LOCATION", None)
+    if end_record is None or size_index is None or location_index is None:
+        # 私有接口换了（将来的 Python）：只剩硬上限管着读目录这一段。
+        return None
+    try:
+        endrec = end_record(reader)
+        if not endrec:
+            return None
+        size_cd = int(endrec[size_index])
+        # 中央目录紧挨在结束记录前面（zip64 时中间还隔着几十字节的 zip64 记录，估算不计较）。
+        end = int(endrec[location_index])
+    except (
+        OSError,
+        ValueError,
+        zipfile.BadZipFile,
+        AttributeError,
+        TypeError,
+        IndexError,
+    ):
+        return None
+    start = max(0, end - size_cd)
+    return _missing_block_bytes(
+        start,
+        end - 1,
+        size=reader.size,
+        block_size=reader.block_size,
+        have=set(reader.blocks),
+    )
 
 
 def _extract_entry(
