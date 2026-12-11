@@ -1,0 +1,172 @@
+import asyncio
+from concurrent.futures import Future
+from types import SimpleNamespace
+
+import httpx
+import pytest
+
+pytest.importorskip("auto_mas_core", reason="区间读取器由 AUTO-MAS 宿主提供")
+
+from maafw_project_update.core.project_update import transport, updater
+from maafw_project_update.core.project_update.timing import StageTimer
+
+
+@pytest.fixture
+def range_delta():
+    from maafw_project_update.core.project_update import range_delta
+
+    return range_delta
+
+
+@pytest.mark.parametrize(
+    ("mirror_seconds", "switch"),
+    [(189.7 / 0.15, False), (50.0, True), (None, False)],
+)
+def test_slow_github_compares_remaining_delta_with_mirror_full(
+    range_delta, mirror_seconds, switch
+):
+    mirror = ("gh-proxy (Cloudflare)", "https://mirror.example/release.zip")
+    sample = Future()
+    logs = []
+    guard = range_delta.RangeMirrorSpeedGuard(lambda: sample, logs.append)
+    reader = SimpleNamespace(received=650_000, network_seconds=650_000 / 76_100)
+
+    guard.observe(reader)
+    assert logs == []  # The incremental transfer size is not known yet.
+
+    guard.planned_total = 9_000_000
+    reader.network_seconds = 9.0
+    guard.observe(reader)
+    assert len(logs) == 1
+    assert guard.preferred_mirror is None
+
+    sample.set_result((mirror, mirror_seconds) if mirror_seconds is not None else None)
+    if switch:
+        with pytest.raises(range_delta.HealSkip, match="下载全量包预计"):
+            guard.observe(reader)
+        assert guard.preferred_mirror == mirror
+    else:
+        guard.observe(reader)
+        assert guard.preferred_mirror is None
+        assert "继续下载增量" in logs[-1]
+
+
+def test_elapsed_speed_limit_only_starts_probe_and_cleanup_cancels_pending_probe(
+    range_delta,
+):
+    sample = Future()
+    guard = range_delta.RangeMirrorSpeedGuard(lambda: sample, lambda _: None)
+    guard.planned_total = 9_000_000
+
+    guard.observe(
+        SimpleNamespace(received=8_500_000, network_seconds=guard.hard_limit + 1)
+    )
+    assert guard.preferred_mirror is None
+    guard.close()
+    assert sample.cancelled()
+
+
+@pytest.mark.asyncio
+async def test_mirror_probe_measures_full_get_and_rejects_bad_samples(monkeypatch):
+    mirrors = [
+        ("slow", "https://slow.example/release.zip"),
+        ("html", "https://html.example/release.zip"),
+        ("wrong size", "https://wrong-size.example/release.zip"),
+        ("fast", "https://fast.example/release.zip"),
+    ]
+    zip_prefix = b"PK\x03\x04" + bytes(8)
+    requested = []
+
+    async def serve(request):
+        assert "range" not in request.headers
+        requested.append(request.url.host)
+        if request.url.host == "slow.example":
+            await asyncio.sleep(0.05)
+        if request.url.host == "html.example":
+            return httpx.Response(200, content=b"<html>error!")
+        if request.url.host == "wrong-size.example":
+            return httpx.Response(
+                200, headers={"Content-Length": "13"}, content=zip_prefix
+            )
+        return httpx.Response(200, content=zip_prefix)
+
+    client = httpx.AsyncClient(transport=httpx.MockTransport(serve))
+    monkeypatch.setattr(transport.httpx, "AsyncClient", lambda **_: client)
+    estimated = await transport.probe_mirror_full_downloads(
+        mirrors, package_size=len(zip_prefix), proxy=None
+    )
+    assert set(requested) == {httpx.URL(url).host for _, url in mirrors}
+    assert estimated is not None
+    assert estimated[0] == mirrors[-1]
+    assert estimated[1] > 0
+
+
+@pytest.mark.asyncio
+async def test_range_fallback_tries_measured_mirror_first(
+    range_delta, monkeypatch, tmp_path
+):
+    mirrors = [
+        ("slow", "https://slow.example/release.zip"),
+        ("fast", "https://fast.example/release.zip"),
+    ]
+    reader = SimpleNamespace(received=650_000, network_seconds=9.0, requests=6)
+    closed = []
+
+    async def probe(alternates, *, package_size, proxy):
+        assert alternates == mirrors
+        assert package_size == 189_700_000
+        return alternates[1], 40.0
+
+    def open_range(*args, speed_guard, **kwargs):
+        speed_guard.planned_total = 9_000_000
+        speed_guard.observe(reader)
+        return SimpleNamespace(
+            speed_guard=speed_guard,
+            reader=reader,
+            fetch={"file"},
+            fetch_bytes=8_350_000,
+            fetch_expanded=9_000_000,
+            planned_bytes=9_000_000,
+            reuse=set(),
+            transferred=reader.received,
+            close=lambda: closed.append(True),
+        )
+
+    def fetch_range(delta, *args, **kwargs):
+        delta.speed_guard._probe.result(timeout=3)
+        try:
+            delta.speed_guard.observe(reader)
+        except range_delta.HealSkip as exc:
+            raise updater.RangeDeltaUnavailable(str(exc)) from exc
+        pytest.fail("the faster mirror should trigger the whole-package fallback")
+
+    monkeypatch.setattr(updater, "probe_mirror_full_downloads", probe)
+    monkeypatch.setattr(updater, "open_range_delta", open_range)
+    monkeypatch.setattr(updater, "fetch_range_delta", fetch_range)
+    monkeypatch.setattr(updater, "_check_disk_space", lambda *args, **kwargs: None)
+    payload = SimpleNamespace(
+        manifest=lambda: {},
+        directory=lambda: tmp_path,
+        lineage="test",
+    )
+    candidate = SimpleNamespace(size=189_700_000, sha256="a" * 64)
+    logs = []
+    outcome = await updater._range_delta_package(
+        "https://github.com/example/example/releases/download/v2/project.zip",
+        candidate,
+        payload,
+        tmp_path / "range",
+        target_version="v2",
+        proxy=None,
+        send_log=logs.append,
+        progress=None,
+        operation_id="test",
+        timer=StageTimer(),
+        cancelled=lambda: False,
+        alternates=mirrors,
+    )
+
+    assert outcome is None
+    assert mirrors[0][0] == "fast"
+    assert closed == [True]
+    assert "按测速结果切换到镜像全量下载" in logs[-1]

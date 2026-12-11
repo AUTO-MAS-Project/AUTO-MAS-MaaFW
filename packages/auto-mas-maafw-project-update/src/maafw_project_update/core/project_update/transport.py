@@ -122,6 +122,9 @@ DEFAULT_TIMEOUT = httpx.Timeout(30.0)
 # 备选源每个只试一次，所以连不上要早点认输——默认的 30s 连接超时乘以四个
 # 镜像就是两分钟白等。读超时仍是 30s：镜像连上了但慢，那是下载本身的事。
 ALTERNATE_TIMEOUT = httpx.Timeout(30.0, connect=10.0)
+MIRROR_PROBE_TIMEOUT = 5.0
+MIRROR_PROBE_BYTES = 4 * 1024 * 1024
+MIRROR_PROBE_MIN_BYTES = 128 * 1024
 
 
 class UpdateDownloadCancelled(RuntimeError):
@@ -369,6 +372,69 @@ def _validate_url(raw_url: str) -> str:
     ):
         raise RuntimeError("MaaFW update URL cannot target a private address")
     return value
+
+
+async def probe_mirror_full_downloads(
+    alternates: Sequence[tuple[str, str]],
+    *,
+    package_size: int,
+    proxy: httpx.Proxy | None,
+) -> tuple[tuple[str, str], float] | None:
+    """Estimate a full download using a bounded GET from each mirror."""
+
+    sample_size = min(package_size, MIRROR_PROBE_BYTES)
+    if sample_size < 4:
+        return None
+
+    async def probe(mirror: tuple[str, str]) -> tuple[tuple[str, str], float] | None:
+        started = time.perf_counter()
+        received = 0
+        try:
+            async with asyncio.timeout(MIRROR_PROBE_TIMEOUT):
+                url = _validate_url(mirror[1])
+                for redirect_count in range(MAX_REDIRECTS + 1):
+                    async with client.stream(
+                        "GET", url, headers=HTTP_HEADERS
+                    ) as response:
+                        if response.status_code in {301, 302, 303, 307, 308}:
+                            location = response.headers.get("location")
+                            if not location or redirect_count >= MAX_REDIRECTS:
+                                return None
+                            url = _validate_url(urljoin(url, location))
+                            continue
+                        if response.status_code != 200:
+                            return None
+                        _reject_unexpected_total(
+                            _content_length(response), package_size
+                        )
+                        async for chunk in response.aiter_bytes(
+                            chunk_size=min(CHUNK_SIZE, sample_size)
+                        ):
+                            if received == 0 and not chunk.startswith(b"PK\x03\x04"):
+                                return None
+                            received += len(chunk)
+                            if received >= sample_size:
+                                break
+                        else:
+                            return None
+                        break
+        except TimeoutError:
+            if received < MIRROR_PROBE_MIN_BYTES:
+                return None
+        except (httpx.HTTPError, ValueError, RuntimeError):
+            return None
+        if not received:
+            return None
+        elapsed = time.perf_counter() - started
+        return mirror, elapsed * package_size / received
+
+    async with httpx.AsyncClient(proxy=proxy, follow_redirects=False) as client:
+        results = await asyncio.gather(*(probe(mirror) for mirror in alternates))
+    return min(
+        (result for result in results if result is not None),
+        key=lambda result: result[1],
+        default=None,
+    )
 
 
 def _calculate_sha256(path: Path) -> str:

@@ -15,13 +15,12 @@ from typing import TYPE_CHECKING, Any, Awaitable, Callable, Mapping, Sequence
 from urllib.parse import quote
 
 import httpx
-from packaging import version
-
 from auto_mas_core.host.utils import MIRROR_ERROR_INFO
-
-from ..file_lockers import describe_lockers_async
 from maafw_interface.interface.models import MaaFWInterface
 from maafw_interface.log_redact import DETAIL_LOG_PREFIX, mask_home_path
+from packaging import version
+
+from ..file_lockers import describe_lockers_async
 from .apply import (
     InvalidPackageArchive,
     UpdateApplyError,
@@ -55,7 +54,7 @@ from .projection_heal import format_size
 from .range_delta import (
     RangeDeltaCancelled,
     RangeDeltaUnavailable,
-    RangeSpeedGuard,
+    RangeMirrorSpeedGuard,
     fetch_range_delta,
     force_full_package,
     is_github_download,
@@ -73,6 +72,7 @@ from .transport import (
     UpdateDownloadCancelled,
     discard_cached_package,
     download_resumable,
+    probe_mirror_full_downloads,
 )
 
 if TYPE_CHECKING:  # 导入 runtime_pool 会连带整个运行池包，选包时才导入
@@ -1531,15 +1531,14 @@ async def apply_maafw_project_update(
 
     # 加速镜像只对 GitHub 源有意义：Mirror 酱发的是一次性签名地址，套前缀
     # 只会把签名打坏。拿不到清单不是错误，直连照跑。
-    alternates: Sequence[tuple[str, str]] = ()
+    alternates: list[tuple[str, str]] = []
     if github_mirror_urls is not None and str(
         candidate.source or ""
     ).strip().casefold().startswith("github"):
         try:
-            alternates = tuple(github_mirror_urls(download_url))
+            alternates = list(github_mirror_urls(download_url))
         except Exception:
             logger.warning("MaaFW 更新镜像清单获取失败，改为直连", exc_info=True)
-            alternates = ()
 
     def is_cancelled() -> bool:
         return cancel_event is not None and cancel_event.is_set()
@@ -1606,9 +1605,7 @@ async def apply_maafw_project_update(
                 operation_id=operation.operation_id,
                 timer=timer,
                 cancelled=is_cancelled,
-                mirrored=bool(alternates),
-                mirror_fallback=bool(alternates)
-                and normalise_sha256(candidate.sha256) is not None,
+                alternates=alternates,
             )
         except RangeDeltaCancelled as exc:
             log_stopped(exc)
@@ -1976,17 +1973,14 @@ async def _range_delta_package(
     operation_id: str,
     timer: StageTimer,
     cancelled: Callable[[], bool],
-    mirrored: bool = False,
-    mirror_fallback: bool = False,
+    alternates: list[tuple[str, str]],
 ) -> tuple[dict[str, Path], int, frozenset[str]] | None:
     """GitHub 发行包按区间只取变化的文件，在 ``package_dir`` 里拼出虚拟全量包。
 
     返回 ``(条目表, 实际下载字节, 整体接管的目录)``；用不了（不在 github.com、服务端不认 Range、区间不符、
     CRC 错、超预算、超时……）丢掉 ``package_dir`` 返回 None，调用方照常下整包。用户停止
-    抛 :class:`RangeDeltaCancelled`。``mirrored``：配置了 GitHub 加速镜像（区间不走镜像，
-    要在日志里说一声，免得以为镜像没生效）。``mirror_fallback``：退回时整包真能走镜像（有镜像
-    且资产有 sha256，与 ``transport.download_resumable`` 同一判据）——只有这时才设直连速度保护
-    （:class:`RangeSpeedGuard`），没有更快的路可退时直连下整包只会更慢，不放弃区间。
+    抛 :class:`RangeDeltaCancelled`。只有镜像整包预计更快才按速度放弃区间，
+    并把测得最快的镜像挪到 ``alternates`` 首位供整包下载使用。
     """
 
     if not is_github_download(download_url):
@@ -1995,18 +1989,35 @@ async def _range_delta_package(
     staging_root = package_dir.parent
     delta = None
     started = time.monotonic()
-    speed_guard = RangeSpeedGuard() if mirror_fallback else None
+    loop = asyncio.get_running_loop()
+    package_size = int(candidate.size or 0)
+    speed_guard = None
+    if (
+        alternates
+        and package_size > 0
+        and normalise_sha256(candidate.sha256) is not None
+    ):
+
+        def start_mirror_probe():
+            return asyncio.run_coroutine_threadsafe(
+                probe_mirror_full_downloads(
+                    alternates, package_size=package_size, proxy=proxy
+                ),
+                loop,
+            )
+
+        speed_guard = RangeMirrorSpeedGuard(start_mirror_probe, send_log)
     if speed_guard is not None:
         route_note = (
-            "（区间只直连 github.com，不走加速镜像；不成功再按镜像下整包；直连按需下载预计"
-            f"超过 {format_duration(speed_guard.budget)}"
-            f"（或花在网络上的时间超过 {format_duration(speed_guard.hard_limit)}）就放弃区间）"
+            "（区间只直连 github.com；直连偏慢时比较增量剩余耗时与镜像整包耗时）"
         )
-    elif mirrored:
+    elif alternates and normalise_sha256(candidate.sha256) is None:
         route_note = (
             "（区间只直连 github.com；资产没有 sha256，整包也不走镜像，不按速度放弃区间"
             "（读取超时仍会退回整包））"
         )
+    elif alternates:
+        route_note = "（整包大小未知，不按速度放弃区间）"
     else:
         route_note = "（没有可用的加速镜像，不按速度放弃区间（读取超时仍会退回整包））"
     try:
@@ -2018,7 +2029,7 @@ async def _range_delta_package(
         delta = await asyncio.to_thread(
             lambda: open_range_delta(
                 download_url,
-                int(candidate.size or 0),
+                package_size,
                 old_manifest=payload.manifest(),
                 old_payload_dir=payload.directory(),
                 lineage=payload.lineage,
@@ -2085,6 +2096,10 @@ async def _range_delta_package(
     except RangeDeltaCancelled:
         raise
     except Exception as exc:  # noqa: BLE001 - 区间这一路任何失败都退回整包
+        mirror = speed_guard.preferred_mirror if speed_guard is not None else None
+        if mirror is not None:
+            alternates.remove(mirror)
+            alternates.insert(0, mirror)
         if not isinstance(exc, (RangeDeltaUnavailable, UpdateApplyError)):
             logger.warning("MaaFW 区间差量出错，改下全量包", exc_info=True)
         stage = timer.current or timer.last or "区间比对"
@@ -2103,7 +2118,10 @@ async def _range_delta_package(
         reason = mask_home_path(
             redact_text(_sanitize_log_message(str(exc).strip() or type(exc).__name__))
         )
-        send_log(f"按区间差量没有成功（{reason}；{where}），改为下载全量包")
+        if mirror is not None:
+            send_log(f"按测速结果切换到镜像全量下载（{reason}；{where}）")
+        else:
+            send_log(f"按区间差量没有成功（{reason}；{where}），改为下载全量包")
         # 前面的区间进度带着 package_type=delta，transport 的下载事件不带类型、宿主会沿用
         # 上一次的：先报一条全量，面板才不会把整包下载标成「增量」。
         _report_progress(
@@ -2117,6 +2135,8 @@ async def _range_delta_package(
         )
         return None
     finally:
+        if speed_guard is not None:
+            speed_guard.close()
         if delta is not None:
             await asyncio.to_thread(delta.close)
 

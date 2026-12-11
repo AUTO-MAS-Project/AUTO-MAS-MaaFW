@@ -28,6 +28,7 @@ import os
 import zipfile
 import zlib
 from collections.abc import Callable, Iterable, Mapping
+from concurrent.futures import Future
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from urllib.parse import urlsplit
@@ -61,6 +62,7 @@ from .projection_heal import (
     read_entry,
     write_archive_skeleton,
 )
+from .timing import format_duration
 
 logger = logging.getLogger("automas.maafw.project_update.range_delta")
 
@@ -91,6 +93,65 @@ class RangeDeltaUnavailable(RuntimeError):
 
 class RangeDeltaCancelled(RuntimeError):
     """用户停止了更新：照常取消，不退回全量包。"""
+
+
+class RangeMirrorSpeedGuard(RangeSpeedGuard):
+    """直连偏慢时后台测镜像，只有镜像整包预计更快才结束区间下载。"""
+
+    def __init__(
+        self,
+        start_probe: Callable[[], Future[tuple[tuple[str, str], float] | None]],
+        send_log: Callable[[str], None],
+    ) -> None:
+        super().__init__()
+        self._start_probe = start_probe
+        self._send_log = send_log
+        self._probe: Future[tuple[tuple[str, str], float] | None] | None = None
+        self._reported = False
+        self.preferred_mirror: tuple[str, str] | None = None
+
+    def observe(self, reader: RangeHTTPReader) -> None:
+        received, seconds = reader.received, reader.network_seconds
+        if self.planned_total is None or received <= 0 or seconds <= 0:
+            return
+        remaining = self.planned_total - received
+        if remaining <= 0:
+            return
+        if seconds < self.min_seconds and received < self.min_bytes:
+            return
+        direct_eta = remaining * seconds / received
+        if self._probe is None:
+            if seconds + direct_eta <= self.budget and seconds <= self.hard_limit:
+                return
+            self._send_log("GitHub 直连增量偏慢，正在测速加速镜像，期间继续下载增量")
+            self._probe = self._start_probe()
+        if not self._probe.done():
+            return
+        try:
+            measured = self._probe.result()
+        except Exception:
+            # 测速失败不等于直连失败。
+            measured = None
+        if measured is None:
+            if not self._reported:
+                self._send_log("未取得可用的镜像测速结果，继续下载增量")
+                self._reported = True
+            return
+        mirror, full_eta = measured
+        comparison = (
+            f"GitHub 直连增量预计还要 {format_duration(direct_eta)}，"
+            f"镜像 {mirror[0]} 下载全量包预计要 {format_duration(full_eta)}"
+        )
+        if full_eta < direct_eta:
+            self.preferred_mirror = mirror
+            raise HealSkip(comparison)
+        if not self._reported:
+            self._send_log(f"{comparison}，继续下载增量")
+            self._reported = True
+
+    def close(self) -> None:
+        if self._probe is not None:
+            self._probe.cancel()
 
 
 def force_full_package() -> bool:
@@ -287,14 +348,6 @@ def open_range_delta(
             ),
             on_chunk=speed_guard.observe if speed_guard is not None else None,
         )
-        if speed_guard is not None:
-            # 包尾一读到就知道中央目录多大：从这一刻起按「读完目录还要多久」估，极慢的
-            # 直连不必等目录读完才放弃。定好取回计划后再换成整次计划。
-            remaining = _central_directory_bytes(reader)
-            if remaining is not None:
-                speed_guard.phase = "读文件目录"
-                speed_guard.planned_total = reader.received + remaining
-                speed_guard.observe(reader)
         try:
             archive = zipfile.ZipFile(reader)  # type: ignore[arg-type]
         except zipfile.BadZipFile as exc:
@@ -396,9 +449,7 @@ def open_range_delta(
                 f"{format_size(reader.size)}），超过按区间取回的上限"
             )
         if speed_guard is not None:
-            # 计划定了才能估剩余：读文件目录这段的吞吐已经在样本里，这里先估一次，
-            # 慢到估出来就超的不必开始取回。
-            speed_guard.phase = "按需下载"
+            # 比对完成后才知道增量总传输量。读文件目录的网络耗时计入测速样本。
             speed_guard.planned_total = delta.planned_bytes
             speed_guard.observe(reader)
         return delta
@@ -502,47 +553,6 @@ def _missing_block_bytes(
             missing += min(size, (index + 1) * block_size) - index * block_size
             have.add(index)
     return missing
-
-
-def _central_directory_bytes(reader: RangeHTTPReader) -> int | None:
-    """读到包尾的结束记录（zip64 时连同 zip64 结束记录）后，读中央目录还要发多少字节。
-
-    zipfile 读中央目录是一次 ``read(大小)``，读取器把缺的块合成一个 Range 请求，中途只有
-    逐块的 ``on_chunk``：速度保护在那里按这个数估「读完目录还要多久」。用的是标准库的
-    ``zipfile._EndRecData``（ZipFile 自己也是先调它），读过的包尾块留在缓存里不重读。
-    读不出来返回 None（那就只有硬上限管着，ZipFile 随后会照常报错）。
-    """
-
-    end_record = getattr(zipfile, "_EndRecData", None)
-    size_index = getattr(zipfile, "_ECD_SIZE", None)
-    location_index = getattr(zipfile, "_ECD_LOCATION", None)
-    if end_record is None or size_index is None or location_index is None:
-        # 私有接口换了（将来的 Python）：只剩硬上限管着读目录这一段。
-        return None
-    try:
-        endrec = end_record(reader)
-        if not endrec:
-            return None
-        size_cd = int(endrec[size_index])
-        # 中央目录紧挨在结束记录前面（zip64 时中间还隔着几十字节的 zip64 记录，估算不计较）。
-        end = int(endrec[location_index])
-    except (
-        OSError,
-        ValueError,
-        zipfile.BadZipFile,
-        AttributeError,
-        TypeError,
-        IndexError,
-    ):
-        return None
-    start = max(0, end - size_cd)
-    return _missing_block_bytes(
-        start,
-        end - 1,
-        size=reader.size,
-        block_size=reader.block_size,
-        have=set(reader.blocks),
-    )
 
 
 def _extract_entry(
@@ -665,6 +675,7 @@ __all__ = [
     "RangeDelta",
     "RangeDeltaCancelled",
     "RangeDeltaUnavailable",
+    "RangeMirrorSpeedGuard",
     "RangeSpeedGuard",
     "fetch_range_delta",
     "force_full_package",

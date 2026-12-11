@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- GitHub 区间增量偏慢时，实测加速镜像并比较剩余耗时，仅在镜像全量下载预计更快时切换。
 - 为插件市场提供随发行包分发的图标。
 - 登记 `maafw.project.v1.list_embedded_sources`、`clone_embedded` 和 `reimport` 服务，复用现有的项目候选、复用及导入逻辑。复用和导入失败时保留原有原因，原 HTTP 端点继续提供相同响应。
 - 登记 `maafw.project.v1.get_icon` 服务，复用 `maafw_script_icon_file`。取不到图标时返回 `not_found`，具体原因只记插件日志。旧 `/maafw/icon` 端点继续保留。
