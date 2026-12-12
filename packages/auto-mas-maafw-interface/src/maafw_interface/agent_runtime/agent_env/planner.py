@@ -5,8 +5,8 @@ from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
 
-from maafw_interface.interface.agent_command import MaaFWAgentCommandPlan
-from maafw_interface.interface.agent_entry import (
+from ...interface.agent_command import MaaFWAgentCommandPlan
+from ...interface.agent_entry import (
     CFA_FALLBACK_AGENT_ENTRY,
     describe_agent_path_outside_project,
     describe_cfa_agent_entry_fallback,
@@ -15,11 +15,10 @@ from maafw_interface.interface.agent_entry import (
     is_relative_entry_path,
     looks_like_project_path,
 )
-from maafw_interface.interface.models import MaaFWAgent
-from maafw_agent_env.core.runtime_pool._shared import (
+from ...interface.models import MaaFWAgent
+from ..runtime_pool._shared import (
     venv_base_python_missing as _venv_base_python_missing,
 )
-
 from .venv_share import AGENT_VENV_DIR_PREFIX as AGENT_VENV_DIR_PREFIX
 from .venv_share import (
     collect_orphan_agent_venvs as _collect_orphan_agent_venvs,

@@ -15,12 +15,14 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable
+from collections.abc import Callable, Coroutine
 from typing import Any
 
 _resolver: Any | None = None
 _loop: asyncio.AbstractEventLoop | None = None
 _spawn: Callable[[Callable[[], Any]], Any] | None = None
+_ProgressSender = Callable[[str, Any], Coroutine[Any, Any, bool]]
+_send_progress: _ProgressSender | None = None
 
 
 def bind(
@@ -28,6 +30,7 @@ def bind(
     *,
     loop: asyncio.AbstractEventLoop | None = None,
     spawn: Callable[[Callable[[], Any]], Any] | None = None,
+    send_progress: _ProgressSender | None = None,
 ) -> None:
     """绑上解析器（插件的 ``self.services``）；``loop`` 缺省取当前正在跑的事件循环。
 
@@ -35,7 +38,7 @@ def bind(
     ``background_tasks.spawn``）；不给时后台任务直接在事件循环上建。
     """
 
-    global _resolver, _loop, _spawn
+    global _resolver, _loop, _spawn, _send_progress
     if loop is None:
         try:
             loop = asyncio.get_running_loop()
@@ -44,17 +47,26 @@ def bind(
     _resolver = resolver
     _loop = loop
     _spawn = spawn
+    _send_progress = send_progress
 
 
 def unbind(resolver: Any | None = None) -> None:
     """解绑；给了 ``resolver`` 时只在槽里还是它时才解（重载时新实例可能已经绑上）。"""
 
-    global _resolver, _loop, _spawn
+    global _resolver, _loop, _spawn, _send_progress
     if resolver is not None and _resolver is not resolver:
         return
     _resolver = None
     _loop = None
     _spawn = None
+    _send_progress = None
+
+
+def publish_progress(script_id: str, data: Any) -> None:
+    """下载与环境准备可能在工作线程回调，统一回到宿主循环，解绑后停止推送。"""
+    loop, send = _loop, _send_progress
+    if script_id and send is not None and loop is not None and not loop.is_closed():
+        asyncio.run_coroutine_threadsafe(send(script_id, data), loop)
 
 
 def resolver() -> Any | None:
@@ -69,4 +81,4 @@ def spawner() -> Callable[[Callable[[], Any]], Any] | None:
     return _spawn
 
 
-__all__ = ["bind", "loop", "resolver", "spawner", "unbind"]
+__all__ = ["bind", "loop", "publish_progress", "resolver", "spawner", "unbind"]

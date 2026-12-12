@@ -111,7 +111,7 @@ async def record_project_run(project_path: Path | None, *, script_type: str) -> 
     上报名（通用 MFW ``MaaFW``、``M9A``、``MSS``）。interface 在工作线程里读（走核心包缓存）。
     """
 
-    from app.services import telemetry as _service_telemetry
+    from auto_mas_core.host.services import telemetry as _service_telemetry
 
     try:
         if project_path is None:

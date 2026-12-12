@@ -736,6 +736,17 @@ async def write_managed_record(
     await write_or_raise(owner, script_id, patch, ticket=ticket)
 
 
+async def notify_project_ready(script_id: str) -> None:
+    """项目导入或复用完成后通知属主，来源路径未变时也能补默认队列。"""
+    try:
+        entry = _owner_entry(script_id)
+        notify = getattr(entry, "project_ready", None)
+        if callable(notify):
+            await notify(script_id)
+    except Exception:
+        logger.opt(exception=True).warning("项目已就绪，补齐默认任务队列失败")
+
+
 __all__ = [
     "LiveSnapshot",
     "ManagedRecord",
@@ -758,6 +769,7 @@ __all__ = [
     "lock_managed",
     "managed_loaded",
     "managed_running",
+    "notify_project_ready",
     "owner_plan_rules",
     "owner_project_mismatch",
     "owner_project_mismatch_hook",

@@ -37,12 +37,7 @@ from auto_mas_core.host.models_schema import (
     MaaFWEmbeddedStatusData,
     WSMaaFWEnvPrepareProgressData,
 )
-from maafw_project_update.api.common import (
-    MaaFWApiReply,
-    logger,
-    maafw_group_members,
-    maafw_managed,
-)
+from auto_mas_core.services import wait_until_settled
 from maafw_interface.interface.loader import (
     load_interface_model,
     load_interface_model_cached,
@@ -51,11 +46,18 @@ from maafw_interface.interface.preview import (
     interface_display_name,
 )
 from maafw_interface.log_redact import mask_home_path
+
+from maafw_project_update.api.common import (
+    MaaFWApiReply,
+    logger,
+    maafw_group_members,
+    maafw_managed,
+)
 from maafw_project_update.core.project_update.projection import (
     discover_project_interface,
 )
 from maafw_project_update.core.project_update.state import redact_text
-from maafw_project_update.host import owners
+from maafw_project_update.host import owners, service_slot
 from maafw_project_update.host.embedded_project import (
     EmbeddedProjectError,
     FollowSourceCloneUnavailable,
@@ -199,20 +201,8 @@ async def _embed_from_source(script_id: str, source_path: str) -> tuple[None, st
         return ""
 
     try:
-        work = asyncio.create_task(complete_import())
-        try:
-            error = await asyncio.shield(work)
-        except asyncio.CancelledError:
-            # 线程不能中断；视图与配置写回须做完，重复取消也不能提前放预约。
-            while not work.done():
-                try:
-                    await asyncio.shield(work)
-                except (asyncio.CancelledError, Exception):
-                    if work.done():
-                        break
-            if not work.cancelled():
-                work.exception()
-            raise
+        # 线程不能中断；视图与配置写回须做完，重复取消也不能提前放预约。
+        error = await wait_until_settled(complete_import())
     except EmbeddedProjectError as exc:
         log_failure(str(exc))
         return None, str(exc)
@@ -269,24 +259,11 @@ def _embedded_import_publisher(script_id: str) -> _EmbeddedImportPublish:
     """导入进度走运行环境准备那条 WS 通道（同一个托管 id）：页面早就订着它，
     两件事不会同时发生，用 ``stage=importing / imported`` 区分。"""
 
-    from auto_mas_core.host.core import Publisher
-    from auto_mas_core.host.core_ws import protocol as ws_protocol
-
-    loop = asyncio.get_running_loop()
-
     def publish(stage: str, status: str, message: str, percent: float | None) -> None:
         data = WSMaaFWEnvPrepareProgressData(
             stage=stage, status=status, message=message, percent=percent
         )
-        # 导入跑在工作线程里，回调要跨回事件循环才能发 WS
-        asyncio.run_coroutine_threadsafe(
-            Publisher.send(
-                id=script_id,
-                type=ws_protocol.MAAFW_ENV_PREPARE_PROGRESS,
-                data=data,
-            ),
-            loop,
-        )
+        service_slot.publish_progress(script_id, data)
 
     return publish
 
@@ -427,6 +404,7 @@ async def reimport_embedded(script_id: str, source_path: str | None) -> MaaFWApi
         )
     # 来源与导入报告已在同一段受保护的导入操作中提交。
     _reconcile_pool_after_copy_change("reimport", copy_dir, previous_version)
+    await owners.notify_project_ready(script_id)
     data = await embedded_status_data(script_id, maafw_managed(script_id))
     # 副本、来源、省了多少这些细节只进运行环境日志（见 embedded_summary_lines），
     # 页面上就是一句「项目已导入」
@@ -515,6 +493,7 @@ async def sync_embedded(script_id: str) -> MaaFWApiReply:
     except RuntimeError as exc:
         # 同步完、写回之前脚本刚好开跑（配置锁住）：视图已经是新的，报告下次运行前写回。
         logger.warning(f"MFW 托管 {script_id} 立即同步后写回导入记录失败：{exc}")
+    await owners.notify_project_ready(script_id)
     data = await embedded_status_data(script_id, maafw_managed(script_id))
     return MaaFWApiReply(message=message, data=data)
 
@@ -700,13 +679,13 @@ def _view_architecture_warnings(view: Path, source: Path | None) -> list[str]:
     ``nativePluginPaths`` 优先，缺省 ``plugins/``）。
     """
 
-    from maafw_native.project_runtime import (
-        describe_plugin_architecture_mismatch,
-        describe_project_runtime_architecture_mismatch,
-    )
     from maafw_interface.runner.run_plan import (
         MaaFWRunPlanError,
         _build_native_plugin_paths,
+    )
+    from maafw_native.project_runtime import (
+        describe_plugin_architecture_mismatch,
+        describe_project_runtime_architecture_mismatch,
     )
 
     messages: list[str] = []
@@ -911,6 +890,7 @@ async def clone_embedded(script_id: str, source_script_id: str) -> MaaFWApiReply
         ),
     )
     _reconcile_pool_after_copy_change("clone", target_dir, previous_version)
+    await owners.notify_project_ready(script_id)
     data = await embedded_status_data(script_id, maafw_managed(script_id))
     source_name = str(source_config.Info.Name or source_script_id[:8])
     if imported is not None:

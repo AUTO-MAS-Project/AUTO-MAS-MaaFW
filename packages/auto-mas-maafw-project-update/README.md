@@ -9,7 +9,8 @@ MFW 插件族的「项目更新」服务插件（插件标识 `maafw_project_upd
 - 项目副本：载荷库（`data/maafw_blobs`、`data/mfw/.payloads`）与各托管的视图（`data/mfw/<视图>`）；
 - 导入、重导、克隆、立即同步，以及手动 / 运行前后的项目更新与预下载；
 - 启动期维护（旧副本迁移、属主标记、副本 / agent 环境 / 运行池 / 更新缓存清理）和每日原生日志清理；
-- `/api/scripts/maafw/*` 下的 13 个端点（外壳配置导入的 3 个归 `maafw_adapter`）；
+- `/api/plugin/maafw_project_update/maafw/*` 下的 13 个端点。宿主兼容旧的 `/api/scripts/maafw/*` 路径，保留原 MCP 工具名；
+- 通过宿主的 `PluginWsRelay.send_maafw_progress` 推送环境准备和项目更新进度，仍按托管 ID 订阅；
 - 托管属主登记：三个专项各自提供属主服务 `maafw.owner.<专项>.v1.<操作>`（8 个），把前缀
   `maafw.owner.<专项>.v1` 登记到本插件。
 

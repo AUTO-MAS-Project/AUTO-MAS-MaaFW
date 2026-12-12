@@ -38,6 +38,13 @@ from auto_mas_core.host.models_schema import (
     MaaFWProjectUpdateData,
     WSMaaFWProjectUpdateProgressData,
 )
+from auto_mas_core.host.utils import get_logger, sanitize_log_message
+from maafw_interface.interface.loader import (
+    MaaFWInterfaceLoadError,
+    load_interface_model_cached,
+)
+from maafw_interface.log_redact import DETAIL_LOG_PREFIX
+
 from maafw_project_update.api.common import (
     MaaFWApiReply,
     logger,
@@ -49,11 +56,6 @@ from maafw_project_update.api.update_job import (
     current_update_job,
     record_update_progress,
 )
-from maafw_interface.interface.loader import (
-    MaaFWInterfaceLoadError,
-    load_interface_model_cached,
-)
-from maafw_interface.log_redact import DETAIL_LOG_PREFIX
 from maafw_project_update.core.project_update import (
     ALERT_LOG_PREFIX,
     MaaFWProjectUpdateError,
@@ -65,6 +67,7 @@ from maafw_project_update.core.project_update.progress import UpdateProgressEven
 from maafw_project_update.core.project_update.updater import (
     _public_package_source,
 )
+from maafw_project_update.host import service_slot
 from maafw_project_update.host.embedded_project import (
     EmbeddedProjectError,
     follow_source_enabled,
@@ -87,7 +90,6 @@ from maafw_project_update.host.update_progress import (
     MaaFWUpdateProgressTracker,
 )
 from maafw_project_update.host.update_session import UpdateProxy, UpdateSession
-from auto_mas_core.host.utils import get_logger, sanitize_log_message
 
 UPDATE_SCRIPT_BUSY = "托管正在运行，运行结束后再更新项目"
 UPDATE_PROJECT_UPDATING = "该项目正在更新，请等当前更新完成"
@@ -266,6 +268,7 @@ async def _heal_projection(
         SUPPORTED_ARCHITECTURE,
         host_architecture,
     )
+
     from maafw_project_update.host.view_heal import (
         heal_projection,
         projection_heal_due,
@@ -310,14 +313,8 @@ class _UpdatePanel:
     """
 
     def __init__(self, script_id: str) -> None:
-        from auto_mas_core.host.core import Publisher
-        from auto_mas_core.host.core_ws import protocol as ws_protocol
-
-        self._publisher = Publisher
-        self._message_type = ws_protocol.MAAFW_PROJECT_UPDATE_PROGRESS
         self.script_id = script_id
         self.tracker = MaaFWUpdateProgressTracker()
-        self._loop = asyncio.get_running_loop()
         # 这次请求若是后台手动更新（update_job）就记下是哪一次；检查更新为 None。
         # 在这里取而不是推送时取：核心包的回调线程不一定带着上下文。
         self._job = current_update_job()
@@ -327,10 +324,7 @@ class _UpdatePanel:
             return
         # 后台手动更新记一份过程，页面刷新后据此还原面板；只记这次应用自己的事件
         record_update_progress(self._job, data)
-        asyncio.run_coroutine_threadsafe(
-            self._publisher.send(id=self.script_id, type=self._message_type, data=data),
-            self._loop,
-        )
+        service_slot.publish_progress(self.script_id, data)
 
     def finished(
         self, *, success: bool, message: str, package_kind: str | None = None
@@ -707,6 +701,7 @@ async def _run_apply(req: _UpdateRequest) -> tuple[Any, str | None] | MaaFWApiRe
     """
 
     from maafw_native.requirement import project_exact_maafw_version
+
     from maafw_project_update.host.env_confirm import (
         confirm_switched_environment,
     )
@@ -894,14 +889,11 @@ async def query_mirror_cdk(script_id: str, cdk: str) -> MaaFWApiReply:
     if rid:
         status = "absent"
         if cdk.strip():
+            from auto_mas_core.host.services_common_update import (
+                transport as _service_update_transport,
+            )
             from maafw_native.architecture import (
                 supported_architecture_target,
-            )
-
-            # SDK 没有 ``app.services.common.update.transport`` 的门面（且它是子模块，门面的
-            # 属性转发取不到没导入过的子模块），0.1.0 在函数体内直接导入宿主模块
-            from app.services.common.update import (
-                transport as _service_update_transport,
             )
 
             try:

@@ -7,7 +7,7 @@
 - 专项现在还直接 ``MaaFWPlanRun(request, emit)``（旧路径），这时用插件 ``on_enable`` 绑在本模块上的
   解析器（:func:`bind`）；``on_disable`` / ``on_teardown`` 时解绑。每次调用都现取服务，不缓存服务对象。
 
-借到的结果交回 worker 前核对门面版本：运行的 ``core`` 只经 ``maafw_agent_env.core.worker_api`` 导入
+借到的结果交回 worker 前核对门面版本：运行的 ``core`` 只经 ``maafw_interface.agent_runtime.worker_api`` 导入
 agent 环境，用的是 :data:`WORKER_API_VERSION`；借环境结果的 ``worker_api`` 里没有它就不起 worker。
 """
 
@@ -18,6 +18,7 @@ from collections.abc import Callable, Mapping
 from contextlib import suppress
 from typing import Any
 
+from maafw_interface.agent_runtime import WORKER_API_VERSION
 from maafw_interface.service_calls import (
     BUSY_RETRY_INTERVAL_SECONDS,
     ServiceResolver,
@@ -40,10 +41,6 @@ AGENT_ENV_REQUIRES: tuple[str, ...] = (
     f"{BORROW}_close",
     BORROW_RETURN,
 )
-
-#: worker（``maafw_runner.core``）用的 agent 环境门面版本；与 ``core/runner/runner.py`` 导入的
-#: ``maafw_agent_env.core.worker_api`` 那一版一致（本地测试钉住两者相等）。
-WORKER_API_VERSION = 1
 
 #: agent 环境服务拿不到、或句柄失效（agent 环境插件被重载 / 停用）时的固定话（实施方案 §1 第 12 条、§2.5）。
 AGENT_ENV_UNAVAILABLE_MESSAGE = (

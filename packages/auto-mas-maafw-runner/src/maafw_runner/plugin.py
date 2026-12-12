@@ -8,8 +8,7 @@
 ``self.services`` 调；专项旧路径直接建的 ``MaaFWPlanRun`` 用 ``on_enable`` 时绑在
 ``host.agent_env_client`` 上的解析器。
 
-规则 L：本模块顶层的导入链里不许出现别的插件包（agent 环境积木、项目更新积木、三个专项），
-跨插件导入一律在函数体内。
+插件之间只通过宿主的服务契约调用。
 """
 
 from __future__ import annotations
@@ -21,7 +20,7 @@ from .host.agent_env_client import AGENT_ENV_REQUIRES
 from .host.services import RunnerServices
 
 PACKAGE_NAME = "auto-mas-maafw-runner"
-PACKAGE_VERSION = "0.3.1"
+PACKAGE_VERSION = "0.3.2"
 SERVICE_NAME = "maafw.runner.v1"
 
 
@@ -42,7 +41,9 @@ class Plugin(RunnerServices, ExtensionPlugin):
         """绑上解析器给旧路径用；会在工作线程里被调的那几个模块先在事件循环上导入好。"""
 
         from .host import agent_env_client
-        from .host import desktop_game as _desktop_game  # noqa: F401  desktop_check 在线程里用它
+        from .host import (
+            desktop_game as _desktop_game,  # noqa: F401  desktop_check 在线程里用它
+        )
 
         agent_env_client.bind(getattr(self, "services", None))
 

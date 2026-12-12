@@ -442,10 +442,7 @@ class MaaFWPlanRun:
                     raise RuntimeError(agent_env_client.WORKER_API_MISMATCH_MESSAGE)
                 # 插件包：调用方不给就用四个包各自的父目录（worker 才导入得到它们）；agent 环境
                 # 那一份由借环境结果带回
-                import_paths = list(
-                    request.import_paths
-                    or worker_import_paths(lease.get("worker_paths"))
-                )
+                import_paths = list(request.import_paths or worker_import_paths())
                 return environment_from_borrow(lease, import_paths=import_paths)
             except Exception:
                 with suppress(Exception):
@@ -1014,7 +1011,6 @@ async def _abandon_environment_preparation(
     """
     from auto_mas_core.host.utils_common_process_scope import current_process_scope
 
-
     async def release_after_prepare() -> None:
         try:
             prepared_after_cancel = await prepare_task
@@ -1527,7 +1523,6 @@ def sweep_legacy_runner_jobs() -> None:
     首次访问时整体迁过来再清）。目录本身不再新建。
     """
     from auto_mas_core.utils import io as _utils_io
-
 
     jobs_dir = Path.cwd() / "data" / "maafw_runner_jobs"
     _utils_io.migrate_legacy_dir(Path.cwd() / "runtime" / "maafw_runner_jobs", jobs_dir)

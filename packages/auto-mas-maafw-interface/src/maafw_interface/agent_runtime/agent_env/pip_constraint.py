@@ -14,10 +14,6 @@ from collections.abc import MutableMapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
-from packaging.requirements import InvalidRequirement, Requirement
-from packaging.utils import InvalidWheelFilename, parse_wheel_filename
-from packaging.version import InvalidVersion
-
 from maafw_native.offline_dependencies import offline_dependency_files
 from maafw_native.project_runtime import probe_bundled_maafw_version
 from maafw_native.requirement import (
@@ -25,8 +21,11 @@ from maafw_native.requirement import (
     resolve_project_maafw_requirement,
 )
 from maafw_native.versions import exact_version_of, requirement_distribution_name
+from packaging.requirements import InvalidRequirement, Requirement
+from packaging.utils import InvalidWheelFilename, parse_wheel_filename
+from packaging.version import InvalidVersion
 
-from ..path_key import resolved_path_str
+from ...path_key import resolved_path_str
 
 
 def pin_agent_maafw_requirement(

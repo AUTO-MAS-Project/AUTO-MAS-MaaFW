@@ -31,22 +31,23 @@ from auto_mas_core.host.models_schema import (
     MaaFWAgentEnvPrepareData,
     WSMaaFWEnvPrepareProgressData,
 )
+from auto_mas_core.host.utils import get_logger, sanitize_log_message
+from maafw_interface.interface.loader import (
+    MaaFWInterfaceLoadError,
+    load_interface_model_cached,
+)
+from maafw_interface.log_redact import DETAIL_LOG_PREFIX, mask_home_path
+
 from maafw_project_update.api.common import (
     MaaFWApiReply,
     maafw_effective_root,
     maafw_managed,
 )
 from maafw_project_update.api.embedded import embedded_summary_lines
-from maafw_interface.interface.loader import (
-    MaaFWInterfaceLoadError,
-    load_interface_model_cached,
-)
-from maafw_interface.log_redact import DETAIL_LOG_PREFIX, mask_home_path
 from maafw_project_update.core.project_update.state import redact_text
 from maafw_project_update.host.update_credentials import (
     resolve_update_proxy_url,
 )
-from auto_mas_core.host.utils import get_logger, sanitize_log_message
 
 _maafw_env_logger = get_logger("MFW 运行环境")
 
@@ -109,9 +110,7 @@ async def prepare_agent_env(
 
     # 指纹、缓存、路由、准备与导入检查都在 agent 环境插件（``env_lookup`` / ``runtime_route`` /
     # ``prepare_*`` 服务）；端点仍在请求里等准备做完。
-    from auto_mas_core.host.core import Publisher
-    from auto_mas_core.host.core_ws import protocol as ws_protocol
-    from maafw_project_update.host import agent_env_client
+    from maafw_project_update.host import agent_env_client, service_slot
     from maafw_project_update.host.project_path import (
         is_project_updating,
         release_project_path,
@@ -122,7 +121,6 @@ async def prepare_agent_env(
     # 准备过程可能持续数分钟（首次要下载 MaaFramework），全程把阶段、百分比
     # 与新增日志行推给前端。progress_id 留空时只落日志、不推送。
     progress_id = str(script_id or "").strip()
-    loop = asyncio.get_running_loop()
 
     def publish_progress(event: dict) -> None:
         if not progress_id:
@@ -134,15 +132,7 @@ async def prepare_agent_env(
             percent=event.get("percent"),
             log=event.get("log"),
         )
-        # 准备跑在工作线程里，回调要跨回事件循环才能发 WS
-        asyncio.run_coroutine_threadsafe(
-            Publisher.send(
-                id=progress_id,
-                type=ws_protocol.MAAFW_ENV_PREPARE_PROGRESS,
-                data=data,
-            ),
-            loop,
-        )
+        service_slot.publish_progress(progress_id, data)
 
     def append_log(line: str) -> None:
         if str(line).startswith(DETAIL_LOG_PREFIX):

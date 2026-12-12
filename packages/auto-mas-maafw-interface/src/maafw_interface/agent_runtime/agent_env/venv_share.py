@@ -53,7 +53,7 @@ from collections.abc import Callable, Iterable, Iterator
 from pathlib import Path
 from typing import Any
 
-from maafw_agent_env.core.path_key import resolved_path_str
+from ...path_key import resolved_path_str
 
 try:  # Windows 用字节区间锁，POSIX 用 lockf，与 DurableFileLock 一致
     import msvcrt  # type: ignore[import-not-found]

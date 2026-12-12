@@ -18,7 +18,7 @@ GitHub 源以前一律下整包（识宝 185 MB、MPA 173 MB），哪怕两版�
 :class:`RangeDeltaUnavailable`，调用方丢掉这一批、同一次更新里照常下全量包（全量可以走镜像）；
 用户停止抛 :class:`RangeDeltaCancelled`，照常取消、不退回。
 
-零宿主耦合：标准库、``httpx`` 与本包内的模块。
+区间限速器通过宿主 SDK 取得。
 """
 
 from __future__ import annotations
@@ -34,11 +34,7 @@ from pathlib import Path, PurePosixPath
 from urllib.parse import urlsplit
 
 import httpx
-
-try:
-    from auto_mas_core.host.utils_common_zip_range import RangeSpeedGuard
-except ImportError:  # 宿主的 SDK 还没有这个出口（迁移分支合入 SDK 第三组之前）
-    from app.utils.common.zip_range import RangeSpeedGuard
+from auto_mas_core.host.utils_common_zip_range import RangeSpeedGuard
 
 from .apply import _EntryBoundary, _zip_member_parts
 from .blob_store import place_fresh

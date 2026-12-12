@@ -1,5 +1,9 @@
 # 更新日志
 
+## [0.3.2] - 2026-12-12
+
+- 提供独立 worker 与 Agent 插件共用的运行库，运行计划按账号传入设备句柄。
+
 ## 0.3.1
 
 - 运行结果的 `MaaFWResourceFailure` 加 `errors`：MaaFramework 6.0 起资源包加载失败时带的结构化诊断（code、file、node、pointer、field、target），5.x 与旧 worker 为空表。

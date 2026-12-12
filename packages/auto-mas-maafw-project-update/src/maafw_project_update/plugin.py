@@ -23,7 +23,7 @@ from .host.agent_env_client import REQUIRES as _AGENT_ENV_REQUIRES
 from .host.project_services import SERVICE_METHODS, ProjectServices
 
 PACKAGE_NAME = "auto-mas-maafw-project-update"
-PACKAGE_VERSION = "0.3.2"
+PACKAGE_VERSION = "0.3.3"
 
 # 联调保护：设为 1 时插件不跑任何维护清理，也不注入「托管完整加载」信号（据此判断「不在了」的
 # 清理因此一律跳过）。
@@ -112,6 +112,7 @@ class Plugin(ProjectServices, ExtensionPlugin):
         # 旧函数入口（会话、维护、准备环境……）经这个槽现取解析器调 agent 环境、问属主
         service_slot.bind(
             self.services,
+            send_progress=self.ws_relay.send_maafw_progress,
             spawn=lambda factory: self.background_tasks.spawn(
                 factory, retain_result=False
             ),
@@ -175,10 +176,9 @@ def managed_configs_loaded() -> bool:
 def _process_started_at() -> float:
     """宿主进程的启动时刻（旧副本迁移据此判断「本次启动之前」）。"""
 
-    # SDK 没有这一项；0.1.0 在函数体内直接取宿主模块的私有常量
-    from app.core.config.manager import _PROCESS_STARTED_AT
+    import psutil
 
-    return float(_PROCESS_STARTED_AT)
+    return psutil.Process().create_time()
 
 
 async def _maintenance_loop(service: Any) -> None:

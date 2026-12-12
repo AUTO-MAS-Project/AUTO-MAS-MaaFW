@@ -59,23 +59,24 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from maafw_agent_env.core.agent_env.planner import collect_orphan_agent_venvs
-from maafw_agent_env.core.agent_env.runtime_lease import (
+from maafw_interface.agent_runtime.agent_env.planner import collect_orphan_agent_venvs
+from maafw_interface.agent_runtime.agent_env.runtime_lease import (
     describe_runner_runtime_selection,
 )
-from maafw_agent_env.core.agent_env.venv_share import (
+from maafw_interface.agent_runtime.agent_env.venv_share import (
     collect_stale_venv_refs,
     discard_venv_lock_file,
     isolated_venv_guard,
 )
-from maafw_native.requirement import (
-    project_exact_maafw_version,
-)
-from maafw_agent_env.core.runtime_pool import MaaFWRuntimePoolService
-from maafw_agent_env.core.runtime_pool.binding import (
+from maafw_interface.agent_runtime.runtime_pool import MaaFWRuntimePoolService
+from maafw_interface.agent_runtime.runtime_pool.binding import (
     prune_selections,
     retained_versions,
 )
+from maafw_native.requirement import (
+    project_exact_maafw_version,
+)
+
 from ._logging import get_logger
 
 logger = get_logger("MFW 运行池回收")

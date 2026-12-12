@@ -14,13 +14,13 @@ MFW 插件族的运行积木（插件标识 `maafw_runner`，服务 `maafw.runne
 ## 现状
 
 - 服务：`maafw.runner.v1.<操作>` 29 个（含 `version`，契约见 `contract.py`）。0.2 的分发式服务 `maafw.runner.v1`（`call(op, …)`）已删。三个专项只经服务调本包，不再直接导入 `maafw_runner.*`。
-- worker 以 `python -m maafw_runner.core.runner.worker` 启动，`PYTHONPATH` 为 binding 目录加上本包、`maafw_agent_env`、`maafw_interface`、`maafw_native` 四个包各自的父目录（`maafw_runner.host.worker_paths`）。
+- worker 以 `python -m maafw_runner.core.runner.worker` 启动，`PYTHONPATH` 为 binding 目录加上本包、`maafw_interface`、`maafw_native` 各自的父目录（`maafw_runner.host.worker_paths`）。
 - 依赖 `auto-mas-maafw-agent-env`（插件依赖它的 `borrow_*`、`borrow_return` 共 5 个服务操作）和两块库 `auto-mas-maafw-interface`、`auto-mas-maafw-native`。
 
 ## 服务化（未发布）
 
 - 登记 `maafw.runner.v1.<操作>` 29 个服务操作（契约见 `contract.py`），服务包装的原有类、函数仍在。
-- 借还运行环境走 agent 环境的服务（`maafw.agent_env.v1.borrow_*`、`borrow_return`），`maafw_runner.host` 不再导入 `maafw_agent_env`；worker（`maafw_runner.core`）只经门面 `maafw_agent_env.core.worker_api` 导入，起 worker 前核对门面版本。worker 的 `PYTHONPATH` 里 agent 环境那一项由借环境结果的 `worker_paths` 带回。
+- 借还运行环境走 Agent 环境的服务（`maafw.agent_env.v1.borrow_*`、`borrow_return`）。启动前核对服务返回的 `worker_api` 版本。worker 通过 `maafw_interface.agent_runtime.worker_api` 取得共用实现，忽略旧版使用的 `worker_paths`。
 
 ## 开发
 

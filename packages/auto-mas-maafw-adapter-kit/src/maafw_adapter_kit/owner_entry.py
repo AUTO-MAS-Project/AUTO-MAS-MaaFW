@@ -6,7 +6,7 @@
 
 项目更新插件经属主服务（``maafw.owner.<专项>.v1.<操作>``）拿只含 JSON 值的字典，知道托管还在不在、
 读写项目记录；它不拿配置类，也不拿配置对象。三个专项各在模块级建一份 :class:`ConfigOwner`，经
-:class:`OwnerServiceMixin` 提供这 8 个服务，再到项目服务登记前缀：认领用 ``type(config) is <类型>``，
+:class:`OwnerServiceMixin` 提供属主服务，再到项目服务登记前缀：认领用 ``type(config) is <类型>``，
 类型每次现取，不靠继承——以后 M9A、MSS 的配置类不再继承 ``MaaFWConfig``，这里不用改。
 """
 
@@ -50,13 +50,13 @@ def _follow_source(config: Any) -> bool:
 # ---------------------------------------------------------------------------
 # 新形：属主服务（MFW 服务化，实施方案 §3.4）
 #
-# 项目服务按「前缀 + 操作名」现取属主的 8 个操作，进出都是只含 JSON 值的字典；本模块不导入项目更新。
+# 项目服务按「前缀 + 操作名」现取属主的操作，进出都是只含 JSON 值的字典；本模块不导入项目更新。
 # ---------------------------------------------------------------------------
 
 #: 属主服务名的前缀：``maafw.owner.<专项插件 id>.v1``。
 OWNER_SERVICE_PREFIX = "maafw.owner.{owner}.v1"
 
-#: 属主服务的 8 个操作 → 混进专项 ``Plugin`` 的方法名（:class:`OwnerServiceMixin`）。
+#: 属主服务的操作 → 混进专项 ``Plugin`` 的方法名（:class:`OwnerServiceMixin`）。
 OWNER_OPERATIONS: dict[str, str] = {
     "list": "owner_list",
     "read": "owner_read",
@@ -66,6 +66,7 @@ OWNER_OPERATIONS: dict[str, str] = {
     "lock": "owner_lock",
     "unlock": "owner_unlock",
     "write": "owner_write",
+    "project_ready": "owner_project_ready",
 }
 
 #: 写回补丁里认的键（键不在 = 这一项不写）。
@@ -85,7 +86,7 @@ def owner_service_prefix(owner: str) -> str:
 
 
 def owner_provides(owner: str) -> dict[str, str]:
-    """专项 ``Plugin.provides_services`` 里属主那 8 项：``{服务名: 方法名}``。"""
+    """专项 ``Plugin.provides_services`` 里属主的操作：``{服务名: 方法名}``。"""
 
     prefix = owner_service_prefix(owner)
     return {f"{prefix}.{op}": method for op, method in OWNER_OPERATIONS.items()}
@@ -430,7 +431,7 @@ async def write_or_raise(
 
 
 class OwnerServiceMixin:
-    """混进专项的 ``Plugin``，把属主服务的 8 个操作接到 :class:`ConfigOwner` 上。
+    """混进专项的 ``Plugin``，把属主服务的操作接到 :class:`ConfigOwner` 上。
 
     子类给 ``owner_entry``（模块级那份 :class:`ConfigOwner`），``provides_services`` 并上
     ``owner_provides(<插件 id>)``。``list`` / ``read`` / ``check_source_path`` / ``plan_rules`` /
@@ -464,6 +465,17 @@ class OwnerServiceMixin:
 
     async def owner_write(self, request: Mapping[str, Any]) -> dict[str, Any]:
         return await self.owner_entry.write(request)
+
+    async def owner_project_ready(self, request: Mapping[str, Any]) -> dict[str, Any]:
+        """项目文件提交完成，尽力为仍为空的账号任务队列补默认值。"""
+        from .config_signals import fill_defaults
+
+        result = self.owner_entry._lookup(request.get("script_id"))
+        if isinstance(result, _Miss):
+            return _write_result(False, "not_found", result.detail)
+        _, config = result
+        await fill_defaults(config)
+        return _write_result(True)
 
 
 __all__ = [

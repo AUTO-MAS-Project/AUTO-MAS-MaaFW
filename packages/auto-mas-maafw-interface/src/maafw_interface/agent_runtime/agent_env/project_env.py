@@ -15,10 +15,10 @@ import uuid
 from pathlib import Path
 from typing import Any, Callable
 
+from maafw_native.project_runtime import probe_bundled_maafw_version
 from packaging.version import InvalidVersion, Version
 
-from maafw_interface.interface.models import MaaFWInterface
-from maafw_native.project_runtime import probe_bundled_maafw_version
+from ...interface.models import MaaFWInterface
 from ..runtime_pool import MaaFWRuntimePool, RuntimeInstaller
 from .env import prepare_agent_envs, project_python_maafw_version
 from .runtime_lease import (
