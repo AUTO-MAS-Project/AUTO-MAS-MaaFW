@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "auto-mas-maafw-agent-env"
-version = "1.0.0a1"
+version = "0.4.0"
 description = "准备 MFW 项目 agent 的 Python 环境与运行池"
 readme = "README.md"
 requires-python = ">=3.12,<3.13"

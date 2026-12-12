@@ -2,11 +2,11 @@
 
 AUTO-MAS 的 MFW 积木仓库：把宿主里的通用 MaaFramework 引擎（原 `app/task/MaaFW`）拆成五个可以单独发版的 Python 包（两块是普通库，三块是 AUTO-MAS 插件），外加一个三个专项共用的库。通用 MFW、M9A、MSS 三个专项插件（各自的仓库 `AUTO-MAS-MaaFW-Adapter`、`AUTO-MAS-M9A-Adapter`、`AUTO-MAS-MSS-Adapter`）在它们之上运行。
 
-当前预发布版沿用 0.3 系列的[服务契约](docs/service-contract-0.3.md)连接专项与三个服务插件。当前源码依赖宿主的配置集合信号、显式设备句柄和后台任务组。联调前请核对各包 `pyproject.toml` 中的 SDK 版本。早期版本的已知问题见 [0.3.0](docs/known-issues-0.3.0.md)、[0.2.0](docs/known-issues-0.2.0.md) 和 [0.1.0](docs/known-issues-0.1.0.md)。
+当前版本沿用 0.3 系列的[服务契约](docs/service-contract-0.3.md)连接专项与三个服务插件。当前源码依赖宿主的配置集合信号、显式设备句柄和后台任务组。联调前请核对各包 `pyproject.toml` 中的 SDK 版本。早期版本的已知问题见 [0.3.0](docs/known-issues-0.3.0.md)、[0.2.0](docs/known-issues-0.2.0.md) 和 [0.1.0](docs/known-issues-0.1.0.md)。
 
 ## 验证范围
 
-本轮仅适配现有开发 SDK `5.10.0b2.dev2`。依赖 Core 的四个共享包和三个专项使用独立的 `1.0.0a1` 预发布版本。两个独立库沿用 0.3 系列。旧 SDK 保留 0.x 维护线。发布前请核对[候选范围与发行验收](docs/sdk-compatibility.md)。
+本轮仅适配现有开发 SDK `5.10.0b2.dev2`。依赖 Core 的四个共享包和三个专项使用`0.4.0`。两个独立库沿用 0.3 系列。旧 SDK 保留 0.3 维护线。发布前请核对[候选范围与发行验收](docs/sdk-compatibility.md)。
 
 ## 六个包
 

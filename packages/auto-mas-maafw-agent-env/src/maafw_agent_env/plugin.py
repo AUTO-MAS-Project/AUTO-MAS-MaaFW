@@ -18,7 +18,7 @@ from typing import TYPE_CHECKING, Any
 
 #: 发行名与版本，``version`` 操作原样返回。
 DISTRIBUTION = "auto-mas-maafw-agent-env"
-VERSION = "1.0.0a1"
+VERSION = "0.4.0"
 
 #: 本插件提供的服务族；每个操作的服务名是 ``<族>.<操作>``，族名本身不登记。
 SERVICE = "maafw.agent_env.v1"
