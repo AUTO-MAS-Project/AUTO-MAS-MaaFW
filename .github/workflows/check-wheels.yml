@@ -1,0 +1,215 @@
+name: MFW wheel 合规与发行核验
+
+on:
+  workflow_call:
+    inputs:
+      wheel_artifact_name:
+        default: python-distributions
+        type: string
+      expected_wheels:
+        required: true
+        type: number
+      enforcement:
+        required: true
+        type: string
+    outputs:
+      verified_digest:
+        description: 两个平台共同核验的发布目录摘要
+        value: ${{ jobs.evidence.outputs.digest }}
+  # 复验本仓已有构建产物，不会触发发布。
+  workflow_dispatch:
+    inputs:
+      wheel_run_id:
+        description: 本仓工作流运行 ID
+        required: true
+        type: string
+      wheel_artifact_name:
+        default: python-distributions
+        type: string
+      expected_wheels:
+        required: true
+        type: number
+
+permissions:
+  contents: read
+  actions: read
+
+env:
+  HOST_SHA: 188ed773a38a32e36d99a60b96b91c0dd3f7eaa9
+  TARGET_SDK: 5.10.0b2.dev2
+  EXPECTED: ${{ inputs.expected_wheels }}
+  MODE: ${{ inputs.enforcement || 'shadow' }}
+
+jobs:
+  check:
+    name: 受检 wheel (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    steps:
+      - name: 检出固定宿主与规则
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: AUTO-MAS-Project/AUTO-MAS
+          ref: ${{ env.HOST_SHA }}
+          path: host
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@20cfd1bf945f4377ade1205e4dbc17946fc9a30d
+        with:
+          version: "0.13.13"
+          python-version: "3.12"
+          cache-dependency-glob: host/uv.lock
+      - name: 安装锁定的宿主依赖
+        working-directory: host
+        run: uv sync --locked --group dev
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: ${{ inputs.wheel_artifact_name }}
+          run-id: ${{ inputs.wheel_run_id || github.run_id }}
+          github-token: ${{ inputs.wheel_run_id && github.token || '' }}
+          path: dist
+      - name: 运行宿主 Check，允许从本批次解析尚未发行的配套 wheel
+        working-directory: host
+        shell: bash
+        env:
+          PYTHONIOENCODING: utf-8
+        run: |
+          uv run --no-sync python - <<'PY'
+          import json, os, subprocess, sys
+          from pathlib import Path
+
+          mode, count = os.environ["MODE"], int(os.environ["EXPECTED"])
+          if count < 1 or mode not in ("shadow", "enforce-strict"):
+              raise SystemExit("必须指定检查档位和预期 wheel 数量")
+          # 只允许这四个维护仓的发布入口做动态探针。PR 和指定历史运行的诊断不导入候选。
+          shared = "AUTO-MAS-Project/AUTO-MAS-MaaFW"
+          adapters = {f"AUTO-MAS-Project/AUTO-MAS-{key}-Adapter" for key in ("MaaFW", "M9A", "MSS")}
+          repo, ref = os.environ["GITHUB_REPOSITORY"], os.environ["GITHUB_REF"]
+          event = os.environ["GITHUB_EVENT_NAME"]
+          release = (repo == shared and (
+              (ref == "refs/heads/main" and event in ("push", "workflow_dispatch"))
+              or (ref.startswith("refs/tags/auto-mas-maafw-") and event == "push")
+          )) or (repo in adapters and event == "push" and ref.startswith("refs/tags/v"))
+          if mode == "enforce-strict" and not release:
+              raise SystemExit("非发布事件禁止执行动态检查")
+          wheels = sorted(Path("../dist").rglob("*.whl"))
+          flags = ["--mode", "pr-ci", "--release",
+                   "--expected-wheels", str(count), "--require-non-empty", "--select-platform-wheels",
+                   "--install-deps", "--enforcement", mode, "--json"]
+          if mode == "enforce-strict":
+              flags += ["--candidate-origin", "official", "--runtime"]
+          else:
+              flags += ["--candidate-origin", "community"]
+          for parent in sorted({wheel.parent for wheel in wheels}):
+              flags.extend(["--find-links", str(parent.resolve())])
+          report = Path("../plugin-compliance.json")
+          clean_env = {k: v for k, v in os.environ.items() if not k.startswith(("ACTIONS_", "GH_", "GITHUB_"))}
+          with report.open("wb") as target:
+              result = subprocess.run([sys.executable, "scripts/plugin_compliance_check.py",
+                                       *map(str, wheels), *flags], stdout=target, env=clean_env)
+          data = json.loads(report.read_bytes())
+          print(json.dumps(data, ensure_ascii=False))
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:
+              print(f"### {mode} · {data['host_core_version']} · {data['stage_status']}", file=summary)
+              print(f"诊断 {len(data['findings'])} 项，规则提交 {data['host_commit']}", file=summary)
+              for entry in data["provenance"] + data["skipped_wheels"]:
+                  print(f"- {Path(entry['path']).name}  {entry.get('wheel_sha256')} {entry.get('reason', '')}", file=summary)
+          if data["host_commit"] != os.environ["HOST_SHA"] or data["host_core_version"] != os.environ["TARGET_SDK"]:
+              raise SystemExit("目标宿主或 SDK 版本与检查记录不符")
+          sys.exit(result.returncode)
+          PY
+      - name: 保留各平台原始报告
+        if: ${{ !cancelled() && hashFiles('plugin-compliance.json') != '' }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: plugin-compliance-${{ matrix.os }}-${{ github.run_attempt }}
+          path: plugin-compliance.json
+          if-no-files-found: error
+
+  evidence:
+    name: 核对构建文件、平台报告与 SDK
+    needs: check
+    if: inputs.enforcement == 'enforce-strict'
+    runs-on: ubuntu-latest
+    outputs:
+      digest: ${{ steps.digest.outputs.value }}
+    steps:
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: ${{ inputs.wheel_artifact_name }}
+          path: dist
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          pattern: plugin-compliance-*-${{ github.run_attempt }}
+          merge-multiple: false
+          path: reports
+      - name: 只交付本批次逐文件验证过的 wheel
+        shell: bash
+        env:
+          ATTEMPT: ${{ github.run_attempt }}
+        run: |
+          python -I - <<'PY'
+          import hashlib, json, os, re, shutil
+          from email.parser import BytesParser
+          from pathlib import Path
+          from zipfile import ZipFile
+
+          root = Path("dist")
+          files = sorted(root.rglob("*.whl"))
+          sdk = os.environ["TARGET_SDK"]
+          expected = int(os.environ["EXPECTED"])
+          hashes = {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in files}
+          if not files or len(files) != expected or len(hashes) != expected:
+              raise SystemExit("发行 wheel 缺失、重复或数量不符")
+          verified = set()
+          libraries = {"auto-mas-maafw-interface", "auto-mas-maafw-native", "auto-mas-maafw-adapter-kit"}
+          for runner, system in [("ubuntu-latest", "linux"), ("windows-latest", "windows")]:
+              folder = f"plugin-compliance-{runner}-{os.environ['ATTEMPT']}"
+              report = json.loads((Path("reports") / folder / "plugin-compliance.json").read_bytes())
+              selected = report["provenance"]
+              # 纯库没有运行入口，其余批次必须在两个平台都真正完成动态检查。
+              only_libraries = all(x["package_name"] in libraries and not x["plugin_id"] for x in selected)
+              runtime = "NOT_APPLICABLE" if only_libraries else "PASS"
+              if (report["host_commit"] != os.environ["HOST_SHA"] or report["host_core_version"] != sdk
+                      or f"-{system}-" not in report["platform"] or report["enforcement_mode"] != "enforce-strict"
+                      or report["candidate_origin"] != "official" or report["tool_error"] or report["blocked"]
+                      or report["runtime_skips"] or report["stage_status"].get("runtime") != runtime
+                      or any(f["tool_error"] or f["exempted"] or f["severity"] in {"BLOCKER", "ERROR"}
+                             for f in report["findings"])
+                      or any(report["stage_status"].get(stage) != "PASS" for stage in ("static", "install"))):
+                  raise SystemExit(f"{runner} 缺少对应宿主上通过的严格静态、安装或动态证据")
+              batch = selected + report["skipped_wheels"]
+              if (not selected or len(batch) != expected or
+                      {Path(x["path"]).name: x["wheel_sha256"] for x in batch} != hashes):
+                  raise SystemExit(f"{runner} 报告中的文件或摘要与本次构建不符")
+              verified.update(Path(x["path"]).name for x in selected)
+          if verified != set(hashes):
+              raise SystemExit(f"未被任何目标平台实际检查的 wheel: {set(hashes) - verified}")
+          for wheel in files:
+              with ZipFile(wheel) as archive:
+                  (metadata,) = [p for p in archive.namelist() if p.endswith(".dist-info/METADATA")]
+                  fields = BytesParser().parsebytes(archive.read(metadata), headersonly=True)
+              name = re.sub(r"[-_.]+", "-", fields["Name"]).lower()
+              requirements = [r for r in fields.get_all("Requires-Dist", [])
+                              if re.match(r"(?i)^auto[-_.]+mas[-_.]+core\b", r)]
+              if requirements or name not in {"auto-mas-maafw-interface", "auto-mas-maafw-native"}:
+                  if len(requirements) != 1 or not re.fullmatch(
+                          rf"(?i)auto[-_.]+mas[-_.]+core\s*==\s*{re.escape(sdk)}", requirements[0]):
+                      raise SystemExit(f"{wheel.name} 未精确锁定 auto-mas-core=={sdk}")
+              dest = Path("verified") / wheel.relative_to(root)
+              dest.parent.mkdir(parents=True, exist_ok=True)
+              shutil.copyfile(wheel, dest)
+              print(f"{name} {fields['Version']} {wheel.name} {hashes[wheel.name]}")
+          PY
+      - id: digest
+        working-directory: verified
+        run: |
+          value=$(find . -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum | sha256sum | cut -d' ' -f1)
+          echo "value=$value" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: verified-wheels-${{ github.run_attempt }}
+          path: verified/
+          if-no-files-found: error
