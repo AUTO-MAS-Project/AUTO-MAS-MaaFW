@@ -1,12 +1,15 @@
 # 更新日志
 
-## [0.3.3] - 2026-12-12
+## [1.0.0a1] - 2026-12-12
 
-- 导入或复用项目后补齐空队列，进度经宿主中继。旧客户端仍能调用原有接口。
+- 停用或退出时通知确认线程停止，防止工作线程仍占用项目就提前释放。
+- 此预发布版仅支持 `auto-mas-core==5.10.0b2.dev2`。旧 SDK 兼容修复保留在 0.x 版本线。
+- 导入或复用项目后补齐空队列，手动更新支持在插件作业接口回读进度。
+- 原有 HTTP 调用方需切换到项目更新插件的命名空间，项目进度不再使用旧版专属 WebSocket 事件。
 - GitHub 区间增量偏慢时，实测加速镜像并比较剩余耗时，仅在镜像全量下载预计更快时切换。
 - 为插件市场提供随发行包分发的图标。
-- 登记 `maafw.project.v1.list_embedded_sources`、`clone_embedded` 和 `reimport` 服务，复用现有的项目候选、复用及导入逻辑。复用和导入失败时保留原有原因，原 HTTP 端点继续提供相同响应。
-- 登记 `maafw.project.v1.get_icon` 服务，复用 `maafw_script_icon_file`。取不到图标时返回 `not_found`，具体原因只记插件日志。旧 `/maafw/icon` 端点继续保留。
+- 登记 `maafw.project.v1.list_embedded_sources`、`clone_embedded` 和 `reimport` 服务，复用现有的项目候选、复用及导入逻辑。复用和导入失败时保留原有原因，命名空间内的 HTTP 端点保留响应结构。
+- 登记 `maafw.project.v1.get_icon` 服务，复用 `maafw_script_icon_file`。取不到图标时返回 `not_found`，具体原因只记插件日志。可通过 `/api/plugin/maafw_project_update/maafw/icon` 读取。
 
 ## [0.3.2] - 2026-11-26
 

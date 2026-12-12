@@ -22,7 +22,7 @@
 应用走与运行前 / 运行后自动更新同一条 ``view_update.run_view_update``（一个组只更新
 一次，参数经 ``update_session.UpdateSession`` 组装），区别只在：整段持本视图预约、拿谱系锁
 限时、不读预检备忘（手动即强制重试）。入口 :func:`update_project` 拆成「解析请求 → 检查 /
-应用」几步，面板推送收在 ``_UpdatePanel``。
+应用」几步，面板进度收在 ``_UpdatePanel``。
 """
 
 from __future__ import annotations
@@ -67,7 +67,6 @@ from maafw_project_update.core.project_update.progress import UpdateProgressEven
 from maafw_project_update.core.project_update.updater import (
     _public_package_source,
 )
-from maafw_project_update.host import service_slot
 from maafw_project_update.host.embedded_project import (
     EmbeddedProjectError,
     follow_source_enabled,
@@ -306,25 +305,24 @@ async def _heal_projection(
 
 
 class _UpdatePanel:
-    """编辑页「更新过程」面板：阶段、下载 / 覆盖进度与逐行日志全程推给前端（每次请求一个）。
+    """编辑页「更新过程」面板：按手动作业记录阶段、下载和覆盖进度与逐行日志。
 
     更新实现的回调既会从事件循环里来（下载在协程里跑），也会从工作线程里来（新版本的构建 /
-    预检 / 登记跑在 to_thread 里），统一跨回循环再发。必须在事件循环上构造。
+    预检 / 登记跑在 to_thread 里）。作业的事件记录由同一把线程锁保护。
     """
 
     def __init__(self, script_id: str) -> None:
-        self.script_id = script_id
         self.tracker = MaaFWUpdateProgressTracker()
-        # 这次请求若是后台手动更新（update_job）就记下是哪一次；检查更新为 None。
-        # 在这里取而不是推送时取：核心包的回调线程不一定带着上下文。
-        self._job = current_update_job()
+        # 线程回调不一定带着上下文，在这里取得本次手动更新及其停止令牌。
+        job = current_update_job()
+        self._job = job if job is not None and job.script_id == script_id else None
+        self.cancel_event = self._job.cancel_event if self._job else threading.Event()
 
     def publish(self, data: WSMaaFWProjectUpdateProgressData | None) -> None:
         if data is None:
             return
         # 后台手动更新记一份过程，页面刷新后据此还原面板；只记这次应用自己的事件
         record_update_progress(self._job, data)
-        service_slot.publish_progress(self.script_id, data)
 
     def finished(
         self, *, success: bool, message: str, package_kind: str | None = None
@@ -340,7 +338,7 @@ class _UpdatePanel:
     def send_update_log(self, line: str) -> None:
         """更新日志一行：后端日志 + 面板。"""
 
-        # 写日志前先打码，避免 CDK 等敏感值落盘；WS 通道走同一份打码结果。
+        # 写日志前先打码，避免 CDK 等敏感值落盘；进度快照走同一份打码结果。
         text = sanitize_log_message(str(line))
         if text.startswith(ALERT_LOG_PREFIX):
             # 要用户留意的行（项目发错版本号）：去掉前缀，面板里整行标红
@@ -725,6 +723,7 @@ async def _run_apply(req: _UpdateRequest) -> tuple[Any, str | None] | MaaFWApiRe
         lock_timeout=_MAAFW_MANUAL_UPDATE_LOCK_TIMEOUT_SECONDS,
         proxy=req.proxy,
         progress=req.panel.report,
+        cancel_event=req.panel.cancel_event,
     )
     try:
         outcome = await session.run(_apply_core_call(req, session, route.root))
@@ -771,7 +770,7 @@ def _apply_core_call(
             previous_version=str(view_interface.version or ""),
             project_name=getattr(view_interface, "name", None),
             memo_path_for=memo_path_for,
-            cancel_event=threading.Event(),
+            cancel_event=req.panel.cancel_event,
         )
         # 仓库、tag、资产名等 GitHub 参数不再传入：核心包从 interface.json 与
         # 目录名自行推断。**source_config 必须传**：它带着用户选定的下载源，
@@ -788,6 +787,7 @@ def _apply_core_call(
             proxy=session.proxy.client,
             send_log=session.send_log,
             progress=session.core_progress(),
+            cancel_event=req.panel.cancel_event,
             post_validate=post_validate,
             projection=True,
             # 手动更新与运行前自动更新用同一套加速镜像，否则「手动快、自动慢」。

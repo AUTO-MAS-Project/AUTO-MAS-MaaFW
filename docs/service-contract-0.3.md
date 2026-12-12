@@ -25,7 +25,7 @@
 
 ## 3. 结果与错误
 
-`maafw.agent_env.v1.version` 与 `borrow` 的终态返回 `worker_api` 版本列表。运行插件仅在列表包含所需版本时启动 worker。自 runner 0.3.2 起，worker 使用 `maafw_interface.agent_runtime.worker_api`，无需加载 Agent 环境插件。服务保留 `worker_paths` 和 `maafw_agent_env.core.worker_api` 供旧版 worker 使用。
+`maafw.agent_env.v1.version` 与 `borrow` 的终态返回 `worker_api` 版本列表。运行插件仅在列表包含所需版本时启动 worker。自 runner 1.0.0a1 起，worker 使用 `maafw_interface.agent_runtime.worker_api`，无需加载 Agent 环境插件。服务保留 `worker_paths` 和 `maafw_agent_env.core.worker_api` 供旧版 worker 使用。
 
 成功、失败、跳过三种形状，都带 `ok`：
 
@@ -125,7 +125,7 @@
 
 - 请求新增字段必须可选、缺省等于旧行为；字段语义变了走新的 `v2` 操作；已有的操作不删（要删也走 `v2` 并保留旧的一个大版本）。提供方忽略多出来的键，调用方忽略不认识的结果键。这样「新共用库 + 旧提供方」「旧共用库 + 新提供方」两种错配都退回旧行为。
 - 共用库不依赖三块服务插件（它拼的请求靠上一条与旧提供方相容），所以发版前用 `scripts/contract_compat.py` 拿上一发行版的 `contract.py` 校验共用库当前拼出的每种请求（用法见脚本开头；0.3.0 是第一个带 `contract.py` 的版本，这一版只能 `--self` 自检，从 0.3.1 起每次发版对上一版跑）。
-- 版本范围：两块库与共用库被直接导入，0.3.x 内只许增加，破坏性改动升 0.4 并与专项一起发；三块服务插件之间、专项对服务插件只写下限（`>=0.3.0`，无上限）。具体到每个文件的改法见 [`release-0.3.0.md`](release-0.3.0.md)。
+- 版本范围以各包的 `pyproject.toml` 为准。两个独立库沿用 0.3 线。1.0.0a1 起依赖 Core 的包精确匹配开发 SDK，服务和 Kit 使用同一条 1.x 预发布线，v1 服务操作名继续保留。
 
 ## 9. 操作清单
 
@@ -182,8 +182,8 @@ Spec（`desktop_*` 的 `spec`，替掉 `MaaFWDesktopGameSpec`，字段名不变�
 | 操作 | 种类 | 请求 | 出参 / 终态 | 失败 code / 跳过 | 调用方 |
 | --- | --- | --- | --- | --- | --- |
 | `version` | async | `{}` | `package`、`version` | — | 诊断 |
-| `owner_register` | async | `name`、`prefix` 必填 | `{}` | —（同名再登记以新的为准，见表下） | 三个专项 `on_enable`（只试一次） |
-| `owner_unregister` | async | `name` 必填 | `{}` | — | 三个专项 `on_disable`（只试一次） |
+| `owner_register` | async | `name`、`prefix` 必填 | `{}` | —（同名再登记以新的为准，见表下） | 旧版显式登记客户端 |
+| `owner_unregister` | async | `name` 必填 | `{}` | — | 旧版显式登记客户端 |
 | `managed_find` | async | `script_id` 必填 | `owner`、`record` | `invalid_id`、`not_found`、`not_managed` | 通用 MFW 外壳导入 |
 | `list_embedded_sources` | async | `script_id: str?`（缺省 null，指定时排除该托管） | `data: [{scriptId, name, type, projectName, version, busy}]`，没有候选回 `[]` | — | 项目来源选择 |
 | `clone_embedded` | async | `script_id`、`source_script_id` 必填，均为非空字符串 | `message`、`data`（`MaaFWEmbeddedStatusData` 的 JSON 形状） | `clone_failed` | 用户复用已有托管项目 |
@@ -233,7 +233,7 @@ Spec（`desktop_*` 的 `spec`，替掉 `MaaFWDesktopGameSpec`，字段名不变�
 
 ### 9.6 属主服务 `maafw.owner.<专项插件 id>.v1.*`
 
-共用库的 `owner_provides(plugin_id)` 生成专项提供的服务名，`OwnerServiceMixin` 实现对应操作。专项在 `on_enable` 中通过 `owner_register(name, prefix)` 向项目更新服务登记前缀。
+共用库的 `owner_provides(plugin_id)` 声明各专项的属主服务，`OwnerServiceMixin` 实现调用。宿主负责发布、回滚和撤销服务。项目更新在查询时通过 SDK 的只读服务清单核对注册者，按当前解析器取服务，不缓存处理器。缺失或跨属主的操作会使属主暂不可用，清理不会把不完整的快照当成空托管清单。旧版显式登记和撤销服务继续保留。
 
 | 操作 | 种类 | 请求 | 出参 |
 | --- | --- | --- | --- |

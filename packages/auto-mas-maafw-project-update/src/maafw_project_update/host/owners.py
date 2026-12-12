@@ -366,8 +366,50 @@ def clear_owners(
     return tuple(names)
 
 
+def _published_owners() -> dict[str, str | None]:
+    """只读宿主已发布的服务归属，方法仍通过当前实例的解析器调用。
+
+    返回 None 前缀表示操作不全或归属冲突。维护任务必须把它当作暂不可用，
+    不能把它的托管误判为已经删除。注册表随插件生命周期自动回滚，不缓存实例。
+    """
+    from . import service_slot
+
+    resolver = service_slot.resolver()
+    if resolver is None:
+        return {}
+    from auto_mas_core.plugin import services
+
+    bindings = services.list_services()
+    published: dict[str, str | None] = {}
+    for service, owner in bindings.items():
+        if not service.startswith("maafw.owner.") or owner in published:
+            continue
+        prefix = f"maafw.owner.{owner}.v1"
+        if not service.startswith(f"{prefix}.") or resolver.get(service) is None:
+            continue
+        valid = all(
+            bindings.get(f"{prefix}.{op}") == owner
+            and callable(resolver.get(f"{prefix}.{op}"))
+            for op in (
+                "list",
+                "read",
+                "check_source_path",
+                "plan_rules",
+                "project_mismatch",
+                "lock",
+                "unlock",
+                "write",
+            )
+        )
+        if bindings.get(f"{prefix}.project_ready", owner) != owner:
+            valid = False
+        published[owner] = prefix if valid else None
+    return published
+
+
 def registered_owners() -> tuple[str, ...]:
-    return tuple(_OWNERS)
+    """兼容显式登记的旧属主，与宿主按生命周期发布的属主去重。"""
+    return tuple(dict.fromkeys((*_OWNERS, *_published_owners())))
 
 
 def set_loaded_signal(signal: Callable[[], bool] | None) -> None:
@@ -391,6 +433,17 @@ def managed_loaded() -> bool:
 def _provider(name: str) -> Any | None:
     """现取属主入口；取不到就当属主没登记。"""
 
+    published = _published_owners()
+    if name in published:
+        from . import service_slot
+        from .owner_services import ServiceOwnerEntry
+
+        prefix = published[name]
+        resolver = service_slot.resolver()
+        if not prefix or resolver is None:
+            return None
+        entry = ServiceOwnerEntry(name, prefix, resolver)
+        return entry if entry.available() else None
     resolve = _OWNERS.get(name)
     if resolve is None:
         return None
@@ -464,11 +517,12 @@ def snapshot(*, require_ready: bool) -> LiveSnapshot | None:
 
     if require_ready and not managed_loaded():
         return None
-    if require_ready and not _OWNERS:
+    names = registered_owners()
+    if require_ready and not names:
         return None
     by_owner: dict[str, tuple[ManagedRecord, ...]] = {}
     unavailable: set[str] = set()
-    for name in list(_OWNERS):
+    for name in names:
         provider = _provider(name)
         if provider is None:
             unavailable.add(name)
@@ -572,8 +626,9 @@ def find_managed(script_id: str) -> tuple[str, ManagedRecord]:
     missing: str | None = None
     answered = 0
     missing_count = 0
-    unavailable = not _OWNERS
-    for name in list(_OWNERS):
+    names = registered_owners()
+    unavailable = not names
+    for name in names:
         provider = _provider(name)
         if provider is None:
             unavailable = True

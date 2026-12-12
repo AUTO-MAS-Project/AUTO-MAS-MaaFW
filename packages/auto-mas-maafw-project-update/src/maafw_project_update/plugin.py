@@ -2,7 +2,7 @@
 #   Copyright © 2025-2026 AUTO-MAS Team
 #   SPDX-License-Identifier: AGPL-3.0-or-later
 
-"""MFW 项目更新服务插件：13 个 ``/maafw/*`` 端点、托管属主登记、启动期与每日维护。
+"""MFW 项目更新服务插件：``/maafw/*`` 端点、托管属主登记、启动期与每日维护。
 
 规则 L（拆分契约 §2.0）：本模块和它在模块顶层的整条导入链里不出现别的插件包（三块积木、三个
 专项）；agent 环境插件的模块只在函数体内导入。
@@ -14,16 +14,20 @@ import asyncio
 import os
 from typing import Any
 
-from auto_mas_core import Config, ExtensionPlugin
+from auto_mas_core import Config, ExtensionPlugin, PluginState
 from auto_mas_core.host.utils import get_logger
 
 from .api.routes import api_router as _api_router
 from .host import owners, service_slot
 from .host.agent_env_client import REQUIRES as _AGENT_ENV_REQUIRES
-from .host.project_services import SERVICE_METHODS, ProjectServices
+from .host.project_services import (
+    SERVICE_METHODS,
+    TEARDOWN_WAIT_SECONDS,
+    ProjectServices,
+)
 
 PACKAGE_NAME = "auto-mas-maafw-project-update"
-PACKAGE_VERSION = "0.3.3"
+PACKAGE_VERSION = "1.0.0a1"
 
 # 联调保护：设为 1 时插件不跑任何维护清理，也不注入「托管完整加载」信号（据此判断「不在了」的
 # 清理因此一律跳过）。
@@ -44,7 +48,7 @@ class Plugin(ProjectServices, ExtensionPlugin):
     """项目副本、视图、导入更新与维护清理。
 
     服务：``maafw.project.v1.<操作>``（37 个）与 ``maafw.project_update.v1.<操作>``（13 个），实现在
-    ``host/project_services.py``。三个专项经 ``owner_register(name, prefix)`` 登记属主。
+    ``host/project_services.py``。专项按宿主已登记的属主服务发现，旧版显式登记仍受支持。
     """
 
     # 用到的 agent 环境操作（15 个，``host/agent_env_client.py``）
@@ -55,6 +59,7 @@ class Plugin(ProjectServices, ExtensionPlugin):
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
         self._signal_injected = False
+        self._confirmation_owner: object | None = None
         # 启动期维护服务（on_enable 建）；属主晚于本插件登记时据此补跑一轮（见 _schedule_rerun_after_owner）
         self._maintenance: Any | None = None
         self._rerun_scheduled = False
@@ -107,12 +112,14 @@ class Plugin(ProjectServices, ExtensionPlugin):
     # -- 生命周期 ---------------------------------------------------------------
 
     async def on_enable(self) -> None:
+        from .host.view_update import enable_confirmations
+
+        self._confirmation_owner = enable_confirmations()
         # 经服务登记的属主从空表开始：连带重载时本模块不重新导入，表里可能留着上一代专项没注销掉的登记
         self._forget_all_owners()
         # 旧函数入口（会话、维护、准备环境……）经这个槽现取解析器调 agent 环境、问属主
         service_slot.bind(
             self.services,
-            send_progress=self.ws_relay.send_maafw_progress,
             spawn=lambda factory: self.background_tasks.spawn(
                 factory, retain_result=False
             ),
@@ -140,9 +147,33 @@ class Plugin(ProjectServices, ExtensionPlugin):
             lambda: _maintenance_loop(service), retain_result=False
         )
 
+    async def _stop_workers(self, *, teardown: bool) -> bool:
+        from .host.view_update import stop_confirmations
+
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + TEARDOWN_WAIT_SECONDS
+        workers = stop_confirmations(self._confirmation_owner)
+        await self.shutdown_services(teardown=teardown)
+        if workers is None:
+            # 启用未完成或实例已被替换，不能清除新一轮注册的模块级资源。
+            return False
+        # 工作线程还会经事件循环调用服务，不能在这里同步 join。
+        while any(worker.is_alive() for worker in workers):
+            remaining = deadline - loop.time()
+            if remaining <= 0:
+                raise TimeoutError("项目环境确认线程尚未退出，保留预约和服务绑定")
+            await asyncio.sleep(min(remaining, 0.02))
+        self._confirmation_owner = None
+        return True
+
+    async def on_fail_cleanup(self, during, lifecycle_context, exc) -> None:
+        if during == PluginState.ENABLING:
+            await self.on_disable()
+
     async def on_disable(self) -> None:
         # 在途服务作业置停止并取消、打开作业的预约等它做完再交回、清空句柄表
-        await self.shutdown_services(teardown=False)
+        if not await self._stop_workers(teardown=False):
+            return
         # 撤掉经服务登记的属主：下游专项此刻注销会被调用门拒掉（本插件已在释放），登记不能留给下一代
         self._forget_all_owners()
         # 后台维护随 background_tasks 组由宿主取消；这里撤掉注入的信号与解析器
@@ -150,14 +181,22 @@ class Plugin(ProjectServices, ExtensionPlugin):
             owners.set_loaded_signal(None)
             self._signal_injected = False
         self._maintenance = None
-        service_slot.unbind(getattr(self, "services", None))
+        self._release_http_jobs()
 
     async def on_teardown(self) -> None:
         """退出：在途服务作业置停止，最多等 2 秒，清空句柄表（宿主退出时调它，不调 ``on_disable``）。"""
 
-        await self.shutdown_services(teardown=True)
+        if not await self._stop_workers(teardown=True):
+            return
         self._forget_all_owners()
-        service_slot.unbind(getattr(self, "services", None))
+        self._release_http_jobs()
+
+    def _release_http_jobs(self) -> None:
+        """重载后旧实例的退出回调不能清掉新实例的作业。"""
+        if service_slot.unbind(getattr(self, "services", None)):
+            from .api.update_job import clear_update_jobs
+
+            clear_update_jobs()
 
 
 def managed_configs_loaded() -> bool:
@@ -186,9 +225,12 @@ async def _maintenance_loop(service: Any) -> None:
 
     loop = asyncio.get_running_loop()
     deadline = loop.time() + _LOADED_WAIT_SECONDS
-    while not managed_configs_loaded():
+    # 服务插件先于专项激活，须等属主真正发布后才能按托管清单迁移和清理。
+    while not managed_configs_loaded() or not owners.registered_owners():
         if loop.time() >= deadline:
-            logger.warning("托管配置 10 分钟内没有完整加载，跳过这一轮 MFW 启动期维护")
+            logger.warning(
+                "托管配置或属主服务 10 分钟内未就绪，跳过这一轮 MFW 启动期维护"
+            )
             break
         await asyncio.sleep(_LOADED_POLL_SECONDS)
     else:

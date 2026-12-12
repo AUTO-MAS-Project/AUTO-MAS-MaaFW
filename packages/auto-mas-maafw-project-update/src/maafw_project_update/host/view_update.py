@@ -40,6 +40,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from auto_mas_core.host.utils import get_logger
+
 from maafw_project_update.core.project_update import payloads
 from maafw_project_update.core.project_update.blob_store import (
     RuntimeBlobStore,
@@ -72,7 +74,6 @@ from maafw_project_update.host.project_path import (
     release_project_path_sync,
     try_reserve_project_path_sync,
 )
-from auto_mas_core.host.utils import get_logger
 
 logger = get_logger("MFW 版本同步")
 
@@ -324,6 +325,63 @@ def describe_propagation(
     return "；".join(parts) or None
 
 
+_CONFIRM_LOCK = threading.Lock()
+_CONFIRM_WORKERS: dict[threading.Thread, threading.Event] = {}
+_confirm_owner: object | None = None
+_confirm_closing = True
+
+
+def enable_confirmations() -> object:
+    """一个启用周期一个令牌，旧实例的退出不能停止新实例。"""
+    global _confirm_owner, _confirm_closing
+    with _CONFIRM_LOCK:
+        if _CONFIRM_WORKERS:
+            raise RuntimeError("上一轮项目环境确认仍在收尾，请稍后重试")
+        _confirm_owner = object()
+        _confirm_closing = False
+        return _confirm_owner
+
+
+def stop_confirmations(owner: object | None) -> tuple[threading.Thread, ...] | None:
+    """关闭新任务入口，通知所有环境确认线程停止，预约由各线程退出时交回。"""
+    global _confirm_closing
+    with _CONFIRM_LOCK:
+        if owner is None or owner is not _confirm_owner:
+            return None
+        _confirm_closing = True
+        for cancel in _CONFIRM_WORKERS.values():
+            cancel.set()
+        return tuple(_CONFIRM_WORKERS)
+
+
+def _confirm_environment(
+    view: Path, member: GroupMember, key: str, cancel: threading.Event
+) -> None:
+    try:
+        if cancel.is_set():
+            return
+        prepare = env_confirm.resolve_prepare_environment()
+        prepare(
+            view,
+            cancel,
+            lambda line: logger.debug(f"[{member.script_id[:8]}] {line}"),
+            proxy_url=member.proxy_url,
+        )
+        if not cancel.is_set():
+            logger.info(
+                f"脚本「{member.name or member.script_id[:8]}」切换版本后运行环境已确认"
+            )
+    except Exception as exc:  # noqa: BLE001 - 失败只记日志，运行前还会再备
+        logger.warning(
+            f"脚本「{member.name or member.script_id[:8]}」切换版本后运行环境确认失败："
+            f"{exc}"
+        )
+    finally:
+        release_project_path_sync(key)
+        with _CONFIRM_LOCK:
+            _CONFIRM_WORKERS.pop(threading.current_thread(), None)
+
+
 def confirm_environments_in_background(
     members: Iterable[GroupMember],
     base: Path | None = None,
@@ -340,56 +398,43 @@ def confirm_environments_in_background(
 
     ``held``：切换时就没放的预约（:func:`propagate_payload` 的 ``hold=True``），由这里的
     线程接手、确认完再放——切换与确认之间不留空档，这几分钟里该脚本开跑会在运行前检查
-    得到「正在切换版本」。没给的脚本在线程里自己拿，拿不到（它刚好开跑）就不确认。
+    得到「正在切换版本」。没给的脚本在启动线程前先拿，拿不到（它刚好开跑）就不确认。
     ``held`` 里不在 ``members`` 之列的预约当场放掉。
     """
 
     pending = dict(held or {})
-    members = list(members)
-    wanted = {member.script_id for member in members}
-    for script_id in [sid for sid in pending if sid not in wanted]:
-        release_project_path_sync(pending.pop(script_id))
-    for member in members:
-        view = embedded_project_dir(member.script_id, base)
-        handed = pending.pop(member.script_id, None)
-
-        def _run(
-            view: Path = view, member: GroupMember = member, handed: str | None = handed
-        ) -> None:
-            key = handed if handed is not None else try_reserve_project_path_sync(view)
-            if key is None:
-                return
-            try:
-                # 每个托管一条专用后台线程（不进线程池），宿主实现在这里取。
-                prepare = env_confirm.resolve_prepare_environment()
-                prepare(
-                    view,
-                    threading.Event(),
-                    lambda line: logger.debug(f"[{member.script_id[:8]}] {line}"),
-                    proxy_url=member.proxy_url,
+    with _CONFIRM_LOCK:
+        owner = _confirm_owner
+    try:
+        for member in members:
+            script_id = member.script_id
+            view = embedded_project_dir(script_id, base)
+            with _CONFIRM_LOCK:
+                if _confirm_closing or owner is not _confirm_owner:
+                    return
+                if script_id not in pending:
+                    key = try_reserve_project_path_sync(view)
+                    if key is None:
+                        continue
+                    pending[script_id] = key
+                cancel = threading.Event()
+                worker = threading.Thread(
+                    target=_confirm_environment,
+                    args=(view, member, pending[script_id], cancel),
+                    name=f"maafw-env-confirm:{view.name}",
+                    daemon=True,
                 )
-                logger.info(
-                    f"脚本「{member.name or member.script_id[:8]}」切换版本后运行环境已确认"
-                )
-            except Exception as exc:  # noqa: BLE001 - 失败只记日志，运行前还会再备
-                logger.warning(
-                    f"脚本「{member.name or member.script_id[:8]}」切换版本后运行环境确认失败："
-                    f"{exc}"
-                )
-            finally:
-                release_project_path_sync(key)
-
-        try:
-            threading.Thread(
-                target=_run, name=f"maafw-env-confirm:{view.name}", daemon=True
-            ).start()
-        except BaseException:
-            # 线程起不来：接手的预约不能泄漏（剩下没交出去的也一并放掉）。
-            if handed is not None:
-                release_project_path_sync(handed)
-            for key in pending.values():
-                release_project_path_sync(key)
-            raise
+                _CONFIRM_WORKERS[worker] = cancel
+                try:
+                    worker.start()
+                except BaseException:
+                    _CONFIRM_WORKERS.pop(worker)
+                    raise
+                del pending[script_id]
+    finally:
+        # 拒绝新工作、解析视图失败或线程没有启动时，释放尚未移交的预约。
+        for key in pending.values():
+            release_project_path_sync(key)
 
 
 def propagate_and_confirm(
@@ -632,6 +677,7 @@ __all__ = [
     "ViewUpdateOutcome",
     "confirm_environments_in_background",
     "describe_propagation",
+    "enable_confirmations",
     "latest_entry",
     "lineage_update_lock",
     "memo_path_factory",
@@ -639,5 +685,6 @@ __all__ = [
     "propagate_and_confirm",
     "public_source",
     "run_view_update",
+    "stop_confirmations",
     "sync_view_to_group",
 ]

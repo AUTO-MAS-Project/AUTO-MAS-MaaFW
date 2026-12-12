@@ -3,7 +3,7 @@
 三种触发：
 
 - 推到 main：比较推送前后每个包 ``pyproject.toml`` 里的版本号，变了的发布。推送前的提交取不到
-  （新分支、强推后丢失）时，按「全部有变化」处理；PyPI 上已有的版本由上传步骤跳过。
+  （新分支、强推后丢失）时，按「全部有变化」处理。PyPI 已有的同版本不会被静默跳过。
 - 包级标签 ``<发行包名>-v<版本>``：只发这一个包，标签里的版本必须等于 ``pyproject.toml``。
 - 手动触发：给出包名和版本，版本必须等于 ``pyproject.toml``。
 
@@ -62,7 +62,9 @@ def _ref_exists(ref: str) -> bool:
     )
 
 
-def resolve(event: str, ref: str, before: str, package: str, version: str) -> list[dict[str, str]]:
+def resolve(
+    event: str, ref: str, before: str, package: str, version: str
+) -> list[dict[str, str]]:
     current = {dist: _version_at(None, dist) or "" for dist in ENVIRONMENTS}
     picked: list[str] = []
 
@@ -70,7 +72,9 @@ def resolve(event: str, ref: str, before: str, package: str, version: str) -> li
         if package not in ENVIRONMENTS:
             raise SystemExit(f"不认识的包：{package}")
         if version != current[package]:
-            raise SystemExit(f"{package} 的版本是 {current[package]}，与输入的 {version} 不一致")
+            raise SystemExit(
+                f"{package} 的版本是 {current[package]}，与输入的 {version} 不一致"
+            )
         picked = [package]
     elif ref.startswith("refs/tags/"):
         tag = ref.removeprefix("refs/tags/")
@@ -78,7 +82,9 @@ def resolve(event: str, ref: str, before: str, package: str, version: str) -> li
             if tag.startswith(f"{dist}-v"):
                 tag_version = tag.removeprefix(f"{dist}-v")
                 if tag_version != current[dist]:
-                    raise SystemExit(f"标签 {tag} 与 {dist} 的版本 {current[dist]} 不一致")
+                    raise SystemExit(
+                        f"标签 {tag} 与 {dist} 的版本 {current[dist]} 不一致"
+                    )
                 picked = [dist]
                 break
         else:
@@ -88,7 +94,9 @@ def resolve(event: str, ref: str, before: str, package: str, version: str) -> li
             picked = list(ENVIRONMENTS)
         else:
             picked = [
-                dist for dist in ENVIRONMENTS if _version_at(before, dist) != current[dist]
+                dist
+                for dist in ENVIRONMENTS
+                if _version_at(before, dist) != current[dist]
             ]
     return [
         {"dist": dist, "env": ENVIRONMENTS[dist], "version": current[dist]}
@@ -106,9 +114,12 @@ def main() -> None:
     parser.add_argument("--version", default="")
     args = parser.parse_args()
 
-    targets = resolve(args.event_name, args.ref, args.before_sha, args.package, args.version)
+    targets = resolve(
+        args.event_name, args.ref, args.before_sha, args.package, args.version
+    )
     lines = [
         f"targets={json.dumps(targets, ensure_ascii=False)}",
+        f"count={len(targets)}",
         f"has_targets={'true' if targets else 'false'}",
         f"dists={' '.join(item['dist'] for item in targets)}",
     ]

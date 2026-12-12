@@ -372,10 +372,10 @@ async def update_maafw_project(
 async def get_maafw_project_update_job(
     payload: MaaFWProjectUpdateJobIn = Body(...),
 ) -> MaaFWProjectUpdateJobOut:
-    """脚本当前或最近一次手动更新（``apply``）的状态、已推送的进度事件与结果。
+    """脚本当前或最近一次手动更新（``apply``）的状态、已记录的进度事件与结果。
 
     页面刷新或重新打开后用它接回：先取快照重放进度，再带 ``wait=true`` 等结果。
-    只保留在后端进程内，下一次手动更新开始或后端重启后不再有上一次的记录。
+    只保留在后端进程内，下一次手动更新开始或插件停用后不再有上一次的记录。
     """
 
     reply = await maafw_update_job_api.project_update_job(

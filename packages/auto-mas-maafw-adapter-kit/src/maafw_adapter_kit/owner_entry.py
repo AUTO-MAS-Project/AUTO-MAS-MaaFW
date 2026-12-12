@@ -6,7 +6,7 @@
 
 项目更新插件经属主服务（``maafw.owner.<专项>.v1.<操作>``）拿只含 JSON 值的字典，知道托管还在不在、
 读写项目记录；它不拿配置类，也不拿配置对象。三个专项各在模块级建一份 :class:`ConfigOwner`，经
-:class:`OwnerServiceMixin` 提供属主服务，再到项目服务登记前缀：认领用 ``type(config) is <类型>``，
+:class:`OwnerServiceMixin` 提供属主服务，由项目服务按已发布的前缀发现：认领用 ``type(config) is <类型>``，
 类型每次现取，不靠继承——以后 M9A、MSS 的配置类不再继承 ``MaaFWConfig``，这里不用改。
 """
 

@@ -35,7 +35,6 @@ from auto_mas_core.host.models_schema import (
     MaaFWEmbeddedProjection,
     MaaFWEmbeddedSourceItem,
     MaaFWEmbeddedStatusData,
-    WSMaaFWEnvPrepareProgressData,
 )
 from auto_mas_core.services import wait_until_settled
 from maafw_interface.interface.loader import (
@@ -57,7 +56,7 @@ from maafw_project_update.core.project_update.projection import (
     discover_project_interface,
 )
 from maafw_project_update.core.project_update.state import redact_text
-from maafw_project_update.host import owners, service_slot
+from maafw_project_update.host import owners
 from maafw_project_update.host.embedded_project import (
     EmbeddedProjectError,
     FollowSourceCloneUnavailable,
@@ -166,14 +165,12 @@ async def _embed_from_source(script_id: str, source_path: str) -> tuple[None, st
             follow = follow_source_switch_on(script_config)
             channel = import_channel(script_id, script_config)
             proxy_url = resolve_update_proxy_url(script_config)
-            publish = _embedded_import_publisher(script_id)
-            # 扫目录、建计划尚无进度，先让页面显示正在导入。
-            publish("importing", "running", "正在扫描项目目录", None)
+            logger.debug(f"MFW 托管 {script_id} 正在扫描项目目录")
             imported = await asyncio.to_thread(
                 import_embedded_project,
                 script_id,
                 source_path,
-                progress=_embedded_import_progress(publish),
+                progress=_embedded_import_progress(script_id),
                 channel=channel,
                 follow_source=follow,
                 proxy_url=proxy_url,
@@ -197,12 +194,12 @@ async def _embed_from_source(script_id: str, source_path: str) -> tuple[None, st
         # 源码形态由新报告决定，按导入后的实际渠道传播。
         channel = effective_channel(script_id, maafw_managed(script_id))
         await _propagate_view_to_group(script_id, channel)
-        publish("imported", "success", "导入完成", 100.0)
+        logger.debug(f"MFW 托管 {script_id} 导入完成")
         return ""
 
     try:
         # 线程不能中断；视图与配置写回须做完，重复取消也不能提前放预约。
-        error = await wait_until_settled(complete_import())
+        error = await wait_until_settled(asyncio.ensure_future(complete_import()))
     except EmbeddedProjectError as exc:
         log_failure(str(exc))
         return None, str(exc)
@@ -252,26 +249,8 @@ async def _propagate_view_to_group(script_id: str, channel: str) -> None:
         )
 
 
-_EmbeddedImportPublish = Callable[[str, str, str, float | None], None]
-
-
-def _embedded_import_publisher(script_id: str) -> _EmbeddedImportPublish:
-    """导入进度走运行环境准备那条 WS 通道（同一个托管 id）：页面早就订着它，
-    两件事不会同时发生，用 ``stage=importing / imported`` 区分。"""
-
-    def publish(stage: str, status: str, message: str, percent: float | None) -> None:
-        data = WSMaaFWEnvPrepareProgressData(
-            stage=stage, status=status, message=message, percent=percent
-        )
-        service_slot.publish_progress(script_id, data)
-
-    return publish
-
-
-def _embedded_import_progress(
-    publish: _EmbeddedImportPublish,
-) -> Callable[[int, int], None]:
-    """把投影的字节进度节流成百分比事件：至少涨 1 个点或隔 0.5 秒才推一次，满了必推。"""
+def _embedded_import_progress(script_id: str) -> Callable[[int, int], None]:
+    """复制进度在工作线程内写入调试日志，按百分比和时间节流。"""
 
     last_percent = -1.0
     last_at = 0.0
@@ -283,12 +262,7 @@ def _embedded_import_progress(
         if percent < 100 and percent - last_percent < 1 and now - last_at < 0.5:
             return
         last_percent, last_at = percent, now
-        publish(
-            "importing",
-            "running",
-            f"正在复制项目文件 {percent:.0f}%",
-            round(percent, 1),
-        )
+        logger.debug(f"MFW 托管 {script_id} 正在复制项目文件 {percent:.0f}%")
 
     return on_progress
 
@@ -444,25 +418,22 @@ async def sync_embedded(script_id: str) -> MaaFWApiReply:
     reservation = await try_reserve_project_path(view)
     if reservation is None:
         return MaaFWApiReply.error(400, EMBEDDED_SYNC_OCCUPIED)
-    publish = _embedded_import_publisher(script_id)
     try:
-        publish("importing", "running", "正在从来源目录同步", None)
+        logger.debug(f"MFW 托管 {script_id} 正在从来源目录同步")
         imported = await asyncio.to_thread(
             import_embedded_project,
             script_id,
             source,
-            progress=_embedded_import_progress(publish),
+            progress=_embedded_import_progress(script_id),
             follow_source=True,
             owner=script_config.owner_name,
         )
-        publish("imported", "success", "同步完成", 100.0)
     except EmbeddedProjectError as exc:
         logger.warning(
             mask_home_path(
                 redact_text(f"MFW 托管 {script_id} 从 {source} 立即同步失败：{exc}")
             )
         )
-        publish("imported", "failed", str(exc), None)
         return MaaFWApiReply.error(400, f"同步失败：{_import_failure_reason(str(exc))}")
     except Exception as exc:  # noqa: BLE001 - 文件系统异常也要原样给用户
         logger.opt(exception=True).warning(
@@ -470,7 +441,6 @@ async def sync_embedded(script_id: str) -> MaaFWApiReply:
                 redact_text(f"MFW 托管 {script_id} 从 {source} 立即同步失败：{exc}")
             )
         )
-        publish("imported", "failed", str(exc), None)
         return MaaFWApiReply.error(400, f"同步失败：{type(exc).__name__}: {exc}")
     finally:
         await release_project_path(reservation)

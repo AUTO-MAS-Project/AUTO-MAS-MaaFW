@@ -4027,6 +4027,8 @@ class MaaFWRunner:
                     daemon=True,
                 )
                 self._signal_stop_thread = thread
+                # 命中与启动在同一临界区发布；锁内不等任务结束，join 仍由主线程在锁外执行。
+                thread.start()
         if thread is None:
             self._log_detail(
                 f"{DETAIL_LOG_PREFIX}信号节点 {name} 命中时没有任务在投递中，已忽略"
@@ -4035,7 +4037,6 @@ class MaaFWRunner:
         self._log_detail(
             f"{DETAIL_LOG_PREFIX}信号节点 {name} 命中：{signal}，正在停止当前任务"
         )
-        thread.start()
 
     def _log_unmatched_signal(self, name: str, texts: list[str] | None) -> None:
         key = (name, tuple(texts or ()))

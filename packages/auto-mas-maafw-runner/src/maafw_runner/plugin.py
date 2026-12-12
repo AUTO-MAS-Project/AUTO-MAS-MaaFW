@@ -20,7 +20,7 @@ from .host.agent_env_client import AGENT_ENV_REQUIRES
 from .host.services import RunnerServices
 
 PACKAGE_NAME = "auto-mas-maafw-runner"
-PACKAGE_VERSION = "0.3.2"
+PACKAGE_VERSION = "1.0.0a1"
 SERVICE_NAME = "maafw.runner.v1"
 
 

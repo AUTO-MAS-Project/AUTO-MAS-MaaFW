@@ -29,7 +29,6 @@ from auto_mas_core.host.core import Config
 from auto_mas_core.host.models_schema import (
     MaaFWAgentEnvInfo,
     MaaFWAgentEnvPrepareData,
-    WSMaaFWEnvPrepareProgressData,
 )
 from auto_mas_core.host.utils import get_logger, sanitize_log_message
 from maafw_interface.interface.loader import (
@@ -110,7 +109,7 @@ async def prepare_agent_env(
 
     # 指纹、缓存、路由、准备与导入检查都在 agent 环境插件（``env_lookup`` / ``runtime_route`` /
     # ``prepare_*`` 服务）；端点仍在请求里等准备做完。
-    from maafw_project_update.host import agent_env_client, service_slot
+    from maafw_project_update.host import agent_env_client
     from maafw_project_update.host.project_path import (
         is_project_updating,
         release_project_path,
@@ -118,42 +117,17 @@ async def prepare_agent_env(
     )
 
     logs: list[str] = []
-    # 准备过程可能持续数分钟（首次要下载 MaaFramework），全程把阶段、百分比
-    # 与新增日志行推给前端。progress_id 留空时只落日志、不推送。
     progress_id = str(script_id or "").strip()
-
-    def publish_progress(event: dict) -> None:
-        if not progress_id:
-            return
-        data = WSMaaFWEnvPrepareProgressData(
-            stage=str(event.get("stage") or ""),
-            status=str(event.get("status") or "running"),
-            message=str(event.get("message") or ""),
-            percent=event.get("percent"),
-            log=event.get("log"),
-        )
-        service_slot.publish_progress(progress_id, data)
 
     def append_log(line: str) -> None:
         if str(line).startswith(DETAIL_LOG_PREFIX):
             # 详情行（健康检查的完整 traceback）只进后端日志，不进面板
             _maafw_env_logger.info(sanitize_log_message(str(line)))
             return
-        # 成功路径以前只回给面板，用户发来的日志包里看不到准备过程（回退说明、隔离
-        # venv、导入检查）：与手动更新同一口径，打码后也进 app.log（用户目录换成 <HOME>、
-        # URL 去掉查询串；面板上照旧是原文）。
-        _maafw_env_logger.info(
-            mask_home_path(redact_text(sanitize_log_message(str(line))))
-        )
-        logs.append(line)
-        publish_progress(
-            {
-                "stage": "log",
-                "status": "running",
-                "message": line,
-                "log": line,
-            }
-        )
+        # 回包和应用日志使用同一份脱敏文本，不在进度消息中保留凭据或下载参数。
+        text = mask_home_path(redact_text(sanitize_log_message(str(line))))
+        _maafw_env_logger.info(text)
+        logs.append(text)
 
     root_path, error = await maafw_effective_root(script_id, path)
     if root_path is None:
@@ -225,9 +199,6 @@ async def prepare_agent_env(
                     "项目文件自上次准备以来没有变化，沿用已就绪的运行环境"
                     + (f"（上次准备于 {prepared_at}）" if prepared_at else "")
                 )
-                # 命中时不推 ready 进度：没有进度可言，而那条 WS 与本次响应
-                # 抢着写同一行提示，谁后到谁说了算——推了反而会把响应里带
-                # MaaFramework 版本号的那句盖成一句干巴巴的「已就绪」。
                 return MaaFWApiReply(
                     message="MFW 运行环境已就绪",
                     data=_maafw_agent_env_prepare_data(
@@ -259,12 +230,21 @@ async def prepare_agent_env(
             except (KeyError, ValueError, TypeError):
                 pass
 
+        last_stage = None
+
         def on_event(event: dict[str, Any]) -> None:
+            nonlocal last_stage
             if event.get("type") == "log":
                 append_log(str(event.get("message", "")))
             elif event.get("type") == "progress":
                 data = event.get("data")
-                publish_progress(dict(data) if isinstance(data, Mapping) else {})
+                if isinstance(data, Mapping):
+                    # HTTP 响应回放各阶段，下载循环内的百分比变化不反复写入日志。
+                    stage = (data.get("stage"), data.get("status"))
+                    message = str(data.get("message") or "")
+                    if stage != last_stage and message:
+                        last_stage = stage
+                        append_log(message)
 
         # 准备完顺带查一次 agent 的导入（只提示、不挡；同一个检查在更新预检里会拒绝缺模块的新
         # 版本），再写环境缓存（写在项目锁内：写完才放行下一个准备 / 更新请求）。用准备流程
@@ -287,20 +267,11 @@ async def prepare_agent_env(
             agent_env_client.raise_for_failure(prepared)
             result = prepared.get("environment") or {}
         except Exception as exc:
-            # 失败原因此前只活在响应体与 WS 事件里，两边都不落盘：用户报障时
-            # app.log 里一行都没有，只能对着界面截图猜。准备过程的逐行日志
-            # （pip 的 stderr 就在里面）一并记下来，别再丢。
+            # 准备过程的逐行日志（包括 pip 的 stderr）脱敏后记入应用日志。
             _maafw_env_logger.error(f"MFW 运行环境准备失败: {exc}")
             if logs:
                 detail = "\n".join(sanitize_log_message(str(line)) for line in logs)
                 _maafw_env_logger.error(f"MFW 运行环境准备日志:\n{detail}")
-            publish_progress(
-                {
-                    "stage": "failed",
-                    "status": "failed",
-                    "message": f"MFW 运行环境准备失败: {exc}",
-                }
-            )
             return MaaFWApiReply.error(
                 500,
                 f"MFW 运行环境准备失败: {exc}",
@@ -308,15 +279,6 @@ async def prepare_agent_env(
             )
     finally:
         await release_project_path(reservation_key)
-
-    publish_progress(
-        {
-            "stage": "ready",
-            "status": "success",
-            "message": "MFW 运行环境已就绪",
-            "percent": 100.0,
-        }
-    )
     return MaaFWApiReply(
         message="MFW 运行环境已就绪",
         data=_maafw_agent_env_prepare_data(
