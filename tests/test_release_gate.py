@@ -41,9 +41,15 @@ def _wheel(tmp, package=ADAPTER, platform="any", core=f"=={SDK}"):
     )
 
 
-def _reports(tmp, wheels, *, runtime="PASS", **changes):
+def _reports(
+    tmp, wheels, *, runtime="PASS", batch=101, attempt=1, only=None, **changes
+):
     for os_name, system in [("windows", "windows"), ("ubuntu", "linux")]:
-        directory = tmp / "reports" / f"plugin-compliance-{os_name}-latest-1"
+        if only and os_name != only:
+            continue
+        directory = (
+            tmp / "reports" / f"plugin-compliance-{batch}-{os_name}-latest-{attempt}"
+        )
         directory.mkdir(parents=True, exist_ok=True)
         selected = [
             entry
@@ -82,6 +88,7 @@ def _run(cwd, snippet, count=1, **env):
             "TARGET_SDK": SDK,
             "EXPECTED": str(count),
             "ATTEMPT": "1",
+            "BATCH": "101",
             **env,
         },
         text=True,
@@ -116,6 +123,48 @@ def test_pure_library_is_not_a_skipped_plugin(tmp_path):
     )
     run = _run(tmp_path, EVIDENCE)
     assert run.returncode == 0, run.stderr
+
+
+def test_retry_one_platform_can_reuse_other_platform_from_same_build(tmp_path):
+    wheel = _wheel(tmp_path)
+    _reports(tmp_path, [wheel], blocked=True)
+    # 只有 Ubuntu 重跑。Windows 的成功报告仍属于第一次尝试。
+    _reports(tmp_path, [wheel], only="ubuntu", attempt=2)
+    run = _run(tmp_path, EVIDENCE, ATTEMPT="2")
+    assert run.returncode == 0, run.stderr
+
+
+def test_latest_retry_failure_cannot_fall_back_to_old_success(tmp_path):
+    wheel = _wheel(tmp_path)
+    _reports(tmp_path, [wheel], attempt=9)
+    _reports(tmp_path, [wheel], only="ubuntu", attempt=10, blocked=True)
+    assert _run(tmp_path, EVIDENCE, ATTEMPT="10").returncode != 0
+
+
+def test_full_rebuild_requires_its_own_reports_even_for_identical_wheel(tmp_path):
+    wheel = _wheel(tmp_path)
+    _reports(tmp_path, [wheel])
+    _reports(tmp_path, [wheel], batch=102, only="windows", attempt=2)
+    assert _run(tmp_path, EVIDENCE, BATCH="102", ATTEMPT="2").returncode != 0
+    _reports(tmp_path, [wheel], batch=102, only="ubuntu", attempt=2)
+    run = _run(tmp_path, EVIDENCE, BATCH="102", ATTEMPT="2")
+    assert run.returncode == 0, run.stderr
+
+
+def test_publish_retry_downloads_the_verified_artifact_by_id():
+    # 只重跑上传时，GitHub 不会重新执行 build/check/evidence。
+    # 传入实际 ID，不能按发布作业的新 attempt 推导上游产物名。
+    publish = (ROOT / ".github/workflows/publish.yml").read_text(encoding="utf-8")
+    upload = publish.split("\n  publish:\n", 1)[1]
+    assert "github.run_attempt" not in upload
+    assert (
+        "artifact-ids: ${{ needs.compliance.outputs.verified_artifact_id }}" in upload
+    )
+    assert "needs.compliance.outputs.verified_digest" in upload
+    assert "artifact_id: ${{ steps.verified.outputs.artifact-id }}" in WORKFLOW
+    assert "value: ${{ jobs.evidence.outputs.artifact_id }}" in WORKFLOW
+    assert "name: python-distributions-${{ github.run_attempt }}" in publish
+    assert "wheel_artifact_id: ${{ needs.build.outputs.wheel_artifact_id }}" in publish
 
 
 @pytest.mark.parametrize(

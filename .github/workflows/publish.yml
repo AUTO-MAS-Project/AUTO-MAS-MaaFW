@@ -48,6 +48,7 @@ jobs:
     name: 选包、构建与校验
     runs-on: ubuntu-latest
     outputs:
+      wheel_artifact_id: ${{ steps.distributions.outputs.artifact-id }}
       targets: ${{ steps.release.outputs.targets }}
       has_targets: ${{ steps.release.outputs.has_targets }}
       count: ${{ steps.release.outputs.count }}
@@ -93,10 +94,11 @@ jobs:
       - name: 提示发布开关
         if: steps.release.outputs.has_targets == 'true' && vars.PUBLISH_ENABLED != 'true'
         run: echo "::notice::仓库变量 PUBLISH_ENABLED 不是 'true'，这次只构建不上传"
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - id: distributions
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: steps.release.outputs.has_targets == 'true'
         with:
-          name: python-distributions
+          name: python-distributions-${{ github.run_attempt }}
           path: dist/
           if-no-files-found: error
           retention-days: 7
@@ -109,6 +111,7 @@ jobs:
       actions: read
     uses: ./.github/workflows/check-wheels.yml
     with:
+      wheel_artifact_id: ${{ needs.build.outputs.wheel_artifact_id }}
       expected_wheels: ${{ fromJSON(needs.build.outputs.count) }}
       enforcement: enforce-strict
 
@@ -127,11 +130,17 @@ jobs:
       name: ${{ matrix.env }}
       url: https://pypi.org/p/${{ matrix.dist }}
     permissions:
+      actions: read
       id-token: write
     steps:
+      - name: 确认已核验的发布批次
+        env:
+          VERIFIED_ID: ${{ needs.compliance.outputs.verified_artifact_id }}
+        run: '[[ "$VERIFIED_ID" =~ ^[1-9][0-9]*$ ]]'
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
         with:
-          name: verified-wheels-${{ github.run_attempt }}
+          artifact-ids: ${{ needs.compliance.outputs.verified_artifact_id }}
+          github-token: ${{ github.token }}
           path: dist/
       - name: 上传前复核受检目录中的所有文件
         working-directory: dist

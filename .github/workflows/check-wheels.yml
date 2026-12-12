@@ -3,8 +3,9 @@ name: MFW wheel 合规与发行核验
 on:
   workflow_call:
     inputs:
-      wheel_artifact_name:
-        default: python-distributions
+      wheel_artifact_id:
+        description: 本次构建步骤返回的不可变产物 ID
+        required: true
         type: string
       expected_wheels:
         required: true
@@ -13,6 +14,9 @@ on:
         required: true
         type: string
     outputs:
+      verified_artifact_id:
+        description: 核验完成时上传的 wheel 产物 ID
+        value: ${{ jobs.evidence.outputs.artifact_id }}
       verified_digest:
         description: 两个平台共同核验的发布目录摘要
         value: ${{ jobs.evidence.outputs.digest }}
@@ -23,8 +27,9 @@ on:
         description: 本仓工作流运行 ID
         required: true
         type: string
-      wheel_artifact_name:
-        default: python-distributions
+      wheel_artifact_id:
+        description: 该次运行中要复验的构建产物 ID
+        required: true
         type: string
       expected_wheels:
         required: true
@@ -35,6 +40,7 @@ permissions:
   actions: read
 
 env:
+  BATCH: ${{ inputs.wheel_artifact_id }}
   HOST_SHA: 188ed773a38a32e36d99a60b96b91c0dd3f7eaa9
   TARGET_SDK: 5.10.0b2.dev2
   EXPECTED: ${{ inputs.expected_wheels }}
@@ -49,6 +55,9 @@ jobs:
       matrix:
         os: [windows-latest, ubuntu-latest]
     steps:
+      - name: 确认只接收一个构建批次
+        shell: bash
+        run: '[[ "$BATCH" =~ ^[1-9][0-9]*$ ]]'
       - name: 检出固定宿主与规则
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -66,9 +75,9 @@ jobs:
         run: uv sync --locked --group dev
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
         with:
-          name: ${{ inputs.wheel_artifact_name }}
+          artifact-ids: ${{ inputs.wheel_artifact_id }}
           run-id: ${{ inputs.wheel_run_id || github.run_id }}
-          github-token: ${{ inputs.wheel_run_id && github.token || '' }}
+          github-token: ${{ github.token }}
           path: dist
       - name: 运行宿主 Check，允许从本批次解析尚未发行的配套 wheel
         working-directory: host
@@ -124,7 +133,7 @@ jobs:
         if: ${{ !cancelled() && hashFiles('plugin-compliance.json') != '' }}
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
-          name: plugin-compliance-${{ matrix.os }}-${{ github.run_attempt }}
+          name: plugin-compliance-${{ inputs.wheel_artifact_id }}-${{ matrix.os }}-${{ github.run_attempt }}
           path: plugin-compliance.json
           if-no-files-found: error
 
@@ -135,14 +144,17 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       digest: ${{ steps.digest.outputs.value }}
+      artifact_id: ${{ steps.verified.outputs.artifact-id }}
     steps:
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
         with:
-          name: ${{ inputs.wheel_artifact_name }}
+          artifact-ids: ${{ inputs.wheel_artifact_id }}
+          github-token: ${{ github.token }}
           path: dist
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
         with:
-          pattern: plugin-compliance-*-${{ github.run_attempt }}
+          pattern: plugin-compliance-${{ inputs.wheel_artifact_id }}-*
+          github-token: ${{ github.token }}
           merge-multiple: false
           path: reports
       - name: 只交付本批次逐文件验证过的 wheel
@@ -166,8 +178,17 @@ jobs:
           verified = set()
           libraries = {"auto-mas-maafw-interface", "auto-mas-maafw-native", "auto-mas-maafw-adapter-kit"}
           for runner, system in [("ubuntu-latest", "linux"), ("windows-latest", "windows")]:
-              folder = f"plugin-compliance-{runner}-{os.environ['ATTEMPT']}"
-              report = json.loads((Path("reports") / folder / "plugin-compliance.json").read_bytes())
+              # 仅重跑一个平台时，另一份成功报告仍属于上一次尝试。只取同一构建 ID
+              # 下各平台最新报告，不能在最新报告失败或损坏时退回旧报告。
+              prefix = f"plugin-compliance-{os.environ['BATCH']}-{runner}-"
+              reports = [p for p in Path("reports").glob(prefix + "*")
+                         if re.fullmatch(r"[1-9][0-9]*", p.name.removeprefix(prefix))]
+              if not reports:
+                  raise SystemExit(f"{runner} 缺少本批次检查报告")
+              folder = max(reports, key=lambda p: int(p.name.removeprefix(prefix)))
+              if int(folder.name.removeprefix(prefix)) > int(os.environ["ATTEMPT"]):
+                  raise SystemExit("报告尝试编号超出当前运行")
+              report = json.loads((folder / "plugin-compliance.json").read_bytes())
               selected = report["provenance"]
               # 纯库没有运行入口，其余批次必须在两个平台都真正完成动态检查。
               only_libraries = all(x["package_name"] in libraries and not x["plugin_id"] for x in selected)
@@ -208,8 +229,9 @@ jobs:
         run: |
           value=$(find . -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum | sha256sum | cut -d' ' -f1)
           echo "value=$value" >> "$GITHUB_OUTPUT"
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+      - id: verified
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
-          name: verified-wheels-${{ github.run_attempt }}
+          name: verified-wheels-${{ inputs.wheel_artifact_id }}-${{ github.run_attempt }}
           path: verified/
           if-no-files-found: error
