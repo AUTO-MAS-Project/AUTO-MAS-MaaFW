@@ -28,6 +28,7 @@ import os
 import zipfile
 import zlib
 from collections.abc import Callable, Iterable, Mapping
+from concurrent.futures import Future
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from urllib.parse import urlsplit
@@ -61,6 +62,7 @@ from .projection_heal import (
     read_entry,
     write_archive_skeleton,
 )
+from .timing import format_duration
 
 logger = logging.getLogger("automas.maafw.project_update.range_delta")
 
@@ -91,6 +93,71 @@ class RangeDeltaUnavailable(RuntimeError):
 
 class RangeDeltaCancelled(RuntimeError):
     """用户停止了更新：照常取消，不退回全量包。"""
+
+
+class RangeMirrorSpeedGuard(RangeSpeedGuard):
+    """直连偏慢时后台测镜像，只有镜像整包预计更快才结束区间下载。"""
+
+    def __init__(
+        self,
+        start_probe: Callable[[], Future[tuple[tuple[str, str], float] | None]],
+        send_log: Callable[[str], None],
+    ) -> None:
+        super().__init__()
+        self._start_probe = start_probe
+        self._send_log = send_log
+        self._probe: Future[tuple[tuple[str, str], float] | None] | None = None
+        self._reported = False
+        self.preferred_mirror: tuple[str, str] | None = None
+
+    def observe(self, reader: RangeHTTPReader) -> None:
+        received, seconds = reader.received, reader.network_seconds
+        if received <= 0 or seconds <= 0:
+            return
+        remaining = (
+            None if self.planned_total is None else self.planned_total - received
+        )
+        if remaining is not None and remaining <= 0:
+            return
+        if seconds < self.min_seconds and received < self.min_bytes:
+            return
+        direct_eta = None if remaining is None else remaining * seconds / received
+        if self._probe is None:
+            over_budget = direct_eta is not None and seconds + direct_eta > self.budget
+            if not over_budget and seconds <= self.hard_limit:
+                return
+            self._send_log("GitHub 直连增量偏慢，正在测速加速镜像，期间继续下载增量")
+            self._probe = self._start_probe()
+        if direct_eta is None or not self._probe.done():
+            return
+        try:
+            measured = self._probe.result()
+        except Exception:
+            # 测速失败不等于直连失败。
+            measured = None
+        if measured is None:
+            if not self._reported:
+                self._send_log("未取得可用的镜像测速结果，继续下载增量")
+                self._reported = True
+            return
+        mirror, full_eta = measured
+        stage = (
+            "读取 GitHub ZIP 目录" if self.phase == "读文件目录" else "GitHub 直连增量"
+        )
+        comparison = (
+            f"{stage}预计还要 {format_duration(direct_eta)}，"
+            f"镜像 {mirror[0]} 下载全量包预计要 {format_duration(full_eta)}"
+        )
+        if full_eta < direct_eta:
+            self.preferred_mirror = mirror
+            raise HealSkip(comparison)
+        if not self._reported:
+            self._send_log(f"{comparison}，继续下载增量")
+            self._reported = True
+
+    def close(self) -> None:
+        if self._probe is not None:
+            self._probe.cancel()
 
 
 def force_full_package() -> bool:
@@ -288,17 +355,18 @@ def open_range_delta(
             on_chunk=speed_guard.observe if speed_guard is not None else None,
         )
         if speed_guard is not None:
-            # 包尾一读到就知道中央目录多大：从这一刻起按「读完目录还要多久」估，极慢的
-            # 直连不必等目录读完才放弃。定好取回计划后再换成整次计划。
-            remaining = _central_directory_bytes(reader)
-            if remaining is not None:
-                speed_guard.phase = "读文件目录"
-                speed_guard.planned_total = reader.received + remaining
+            speed_guard.phase = "读文件目录"
+            directory_bytes = _central_directory_bytes(reader)
+            if directory_bytes is not None:
+                # 目录是增量下载必经的步骤。仅当读完目录都比镜像整包慢时才提前切换。
+                speed_guard.planned_total = reader.received + directory_bytes
                 speed_guard.observe(reader)
         try:
             archive = zipfile.ZipFile(reader)  # type: ignore[arg-type]
         except zipfile.BadZipFile as exc:
             raise RangeDeltaUnavailable(f"发行包的文件目录读不了：{exc}") from exc
+        if speed_guard is not None:
+            speed_guard.planned_total = None
         interface_rel, infos = package_entries(archive)
         _check_layout(archive, interface_rel, infos)
         try:
@@ -396,8 +464,7 @@ def open_range_delta(
                 f"{format_size(reader.size)}），超过按区间取回的上限"
             )
         if speed_guard is not None:
-            # 计划定了才能估剩余：读文件目录这段的吞吐已经在样本里，这里先估一次，
-            # 慢到估出来就超的不必开始取回。
+            # 比对完成后才知道增量总传输量。读文件目录的网络耗时计入测速样本。
             speed_guard.phase = "按需下载"
             speed_guard.planned_total = delta.planned_bytes
             speed_guard.observe(reader)
@@ -665,6 +732,7 @@ __all__ = [
     "RangeDelta",
     "RangeDeltaCancelled",
     "RangeDeltaUnavailable",
+    "RangeMirrorSpeedGuard",
     "RangeSpeedGuard",
     "fetch_range_delta",
     "force_full_package",

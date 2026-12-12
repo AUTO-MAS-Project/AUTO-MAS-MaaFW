@@ -122,6 +122,9 @@ DEFAULT_TIMEOUT = httpx.Timeout(30.0)
 # 备选源每个只试一次，所以连不上要早点认输——默认的 30s 连接超时乘以四个
 # 镜像就是两分钟白等。读超时仍是 30s：镜像连上了但慢，那是下载本身的事。
 ALTERNATE_TIMEOUT = httpx.Timeout(30.0, connect=10.0)
+MIRROR_PROBE_TIMEOUT = 5.0
+MIRROR_PROBE_BYTES = 4 * 1024 * 1024
+MIRROR_PROBE_MIN_BYTES = 128 * 1024
 
 
 class UpdateDownloadCancelled(RuntimeError):
@@ -369,6 +372,95 @@ def _validate_url(raw_url: str) -> str:
     ):
         raise RuntimeError("MaaFW update URL cannot target a private address")
     return value
+
+
+async def probe_mirror_full_downloads(
+    alternates: Sequence[tuple[str, str]],
+    *,
+    package_size: int,
+    proxy: httpx.Proxy | None,
+) -> tuple[tuple[str, str], float] | None:
+    """Estimate a full download using a bounded GET from each mirror."""
+
+    sample_size = min(package_size, MIRROR_PROBE_BYTES)
+    if sample_size < 4:
+        return None
+
+    async def probe(mirror: tuple[str, str]) -> tuple[tuple[str, str], float] | None:
+        started = time.perf_counter()
+        headers_at = started
+        first_byte_at = None
+        first_chunk_bytes = 0
+        prefix = bytearray()
+        received = 0
+        try:
+            async with asyncio.timeout(MIRROR_PROBE_TIMEOUT):
+                url = _validate_url(mirror[1])
+                for redirect_count in range(MAX_REDIRECTS + 1):
+                    async with client.stream(
+                        "GET", url, headers=HTTP_HEADERS
+                    ) as response:
+                        if response.status_code in {301, 302, 303, 307, 308}:
+                            location = response.headers.get("location")
+                            if not location or redirect_count >= MAX_REDIRECTS:
+                                return None
+                            url = _validate_url(urljoin(url, location))
+                            continue
+                        if response.status_code != 200:
+                            return None
+                        _reject_unexpected_total(
+                            _content_length(response), package_size
+                        )
+                        headers_at = time.perf_counter()
+                        async for chunk in response.aiter_bytes():
+                            if not chunk:
+                                continue
+                            if first_byte_at is None:
+                                first_byte_at = time.perf_counter()
+                                first_chunk_bytes = min(len(chunk), sample_size)
+                            if len(prefix) < 4:
+                                prefix.extend(chunk[: 4 - len(prefix)])
+                            if not b"PK\x03\x04".startswith(prefix):
+                                return None
+                            received += min(len(chunk), sample_size - received)
+                            if received >= sample_size:
+                                finished = time.perf_counter()
+                                break
+                        else:
+                            return None
+                        break
+        except TimeoutError:
+            if received < MIRROR_PROBE_MIN_BYTES:
+                return None
+            finished = time.perf_counter()
+        except (httpx.HTTPError, ValueError, RuntimeError):
+            return None
+        if first_byte_at is None:
+            return None
+        if received == package_size:
+            return mirror, finished - started
+        if received == first_chunk_bytes:
+            # 整段样本一次交付，无法单独量出首块内的传输速度。
+            first_byte_at = headers_at
+            first_chunk_bytes = 0
+        transfer_seconds = finished - first_byte_at
+        if transfer_seconds <= 0:
+            return None
+        return mirror, (
+            first_byte_at
+            - started
+            + transfer_seconds
+            * (package_size - first_chunk_bytes)
+            / (received - first_chunk_bytes)
+        )
+
+    async with httpx.AsyncClient(proxy=proxy, follow_redirects=False) as client:
+        results = await asyncio.gather(*(probe(mirror) for mirror in alternates))
+    return min(
+        (result for result in results if result is not None),
+        key=lambda result: result[1],
+        default=None,
+    )
 
 
 def _calculate_sha256(path: Path) -> str:
