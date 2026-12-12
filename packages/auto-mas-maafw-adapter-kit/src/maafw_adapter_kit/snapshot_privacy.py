@@ -2,9 +2,10 @@
 
 from typing import Any
 
-from maafw_adapter_kit.option_secrets import is_sealed_secret
 from maafw_interface.interface.models import map_password_values
 from pydantic import JsonValue
+
+from maafw_adapter_kit.option_secrets import is_sealed_secret
 
 
 def _without_sealed_values(value: JsonValue) -> JsonValue:
