@@ -25,12 +25,12 @@
 即删，刷新后取不回结果。这里只在 ``update_project`` 外面包一层后台执行加登记：
 
 - 同一脚本同时只有一份：进行中再发起 ``apply`` 直接接上那一份，拿到的是同一个结果。
-- 登记只在进程内、不落盘：保留到这个脚本下一次手动更新开始或后端重启。
-- 进度事件沿用 ``maafw.project-update.progress``（字段不变），推送前顺手记一份（只记这次应用
+- 登记只在进程内、不落盘：保留到这个脚本下一次手动更新开始或插件停用。
+- 进度事件沿用 ``maafw.project-update.progress`` 的字段，由插件记录（只记这次应用
   自己的事件，应用期间别处发起的检查更新不记）；同阶段连续的
   进度只留最新一条，日志行只留最近 ``MAX_LOG_EVENTS`` 条，前端按顺序重放即可还原面板。
 - 「检查更新」（``check``）照旧同步做完、不登记。
-- 不提供停止：与之前一样，开始了就跑到结束。
+- 插件退出时给作业设置停止令牌，下载、构建和预检在各自的安全停止点收尾。
 """
 
 from __future__ import annotations
@@ -42,14 +42,18 @@ from contextvars import ContextVar
 from dataclasses import dataclass, field
 from datetime import datetime
 
+from auto_mas_core import BackgroundTaskHandle
 from auto_mas_core.host.models_schema import (
     MaaFWProjectUpdateData,
     MaaFWProjectUpdateJobData,
     MaaFWProjectUpdateJobResult,
     WSMaaFWProjectUpdateProgressData,
 )
-from maafw_project_update.api.common import MaaFWApiReply, maafw_managed
 from auto_mas_core.host.utils import get_logger
+from auto_mas_core.services import wait_until_settled
+
+from maafw_project_update.api.common import MaaFWApiReply, maafw_managed
+from maafw_project_update.host import service_slot
 
 # 与前端更新面板日志框的上限一致（updateProgress.ts 的 MAX_UPDATE_LOG_LINES）。
 MAX_LOG_EVENTS = 300
@@ -61,16 +65,18 @@ _logger = get_logger("MaaFW 项目更新")
 @dataclass
 class _ManualUpdateJob:
     script_id: str
+    owner: str
     started_at: datetime
     job_id: str = field(default_factory=lambda: uuid.uuid4().hex)
-    task: asyncio.Task[MaaFWApiReply] | None = None
+    task: BackgroundTaskHandle[None] | None = None
+    cancel_event: threading.Event = field(default_factory=threading.Event)
     finished_at: datetime | None = None
     events: list[WSMaaFWProjectUpdateProgressData] = field(default_factory=list)
     log_events: int = 0
     result: MaaFWApiReply | None = None
 
 
-# 进度回调会从工作线程里来（构建 / 预检 / 登记跑在 to_thread 里），登记表的读写都持这把锁。
+# 表的写入、工作线程发布事件以及快照复制共用这把锁。请求查找只在宿主事件循环上执行。
 _jobs_lock = threading.Lock()
 _jobs: dict[str, _ManualUpdateJob] = {}
 
@@ -80,7 +86,7 @@ def _now() -> datetime:
 
 
 # 当前上下文属于哪一次后台手动更新：只在 _run_apply 里设。同一脚本应用期间别的客户端发起的
-# 「检查更新」也推同一种进度事件，不能按托管 ID 认领，否则检查的终态被存进应用的过程、重放时
+# 「检查更新」也产生同一种进度事件，不能按托管 ID 认领，否则检查的终态被存进应用的过程、重放时
 # 让后面应用的进度全被忽略。
 _current_job: ContextVar[_ManualUpdateJob | None] = ContextVar(
     "maafw_manual_update_job", default=None
@@ -100,7 +106,7 @@ def current_update_job() -> _ManualUpdateJob | None:
 def record_update_progress(
     job: _ManualUpdateJob | None, data: WSMaaFWProjectUpdateProgressData
 ) -> None:
-    """推送一条更新进度前调用：记进 ``job``（这条事件所属的那次手动更新）的过程。
+    """把一条进度记进所属的手动更新。
 
     ``job`` 为 ``None``（只是检查更新）或已结束时什么都不做。可从任意线程调用。
     """
@@ -140,22 +146,48 @@ def _append_event(
     events.append(data)
 
 
-async def _run_apply(job: _ManualUpdateJob) -> MaaFWApiReply:
-    # 延迟导入：update.py 在模块顶层导入本模块（推送前记事件），避免循环导入。
+def _owner_for(script_id: str) -> str | None:
+    try:
+        return maafw_managed(script_id).owner_name
+    except (KeyError, ValueError, TypeError):
+        return None
+
+
+async def _apply_until_stopped(job: _ManualUpdateJob) -> MaaFWApiReply:
+    """任务组会在 on_teardown 前取消作业。先通知事务停止，实际停写前不交还项目。"""
+    # 延迟导入：update.py 在模块顶层导入本模块，避免循环导入。
     from maafw_project_update.api.update import update_project
 
+    if job.cancel_event.is_set():
+        raise asyncio.CancelledError
+    if _owner_for(job.script_id) != job.owner:
+        return MaaFWApiReply.error(409, "更新前托管已变更")
+    # 这个子操作只能活在当前后台作业内。文件事务可能还在工作线程中持有预约，
+    # 不能把取消直接送进它的 finally，否则换入尚未退出就会释放锁。
+    operation = asyncio.ensure_future(update_project(job.script_id, "apply"))
+    try:
+        return await asyncio.shield(operation)
+    except asyncio.CancelledError:
+        job.cancel_event.set()
+        try:
+            await wait_until_settled(operation)
+        except Exception:
+            _logger.exception("停止手动更新时，文件事务收尾失败")
+        raise
+
+
+async def _run_apply(job: _ManualUpdateJob) -> None:
     reply: MaaFWApiReply | None = None
     # 任务有自己的上下文副本，这里设的只在这次更新里可见
     _current_job.set(job)
     try:
-        reply = await update_project(job.script_id, "apply")
+        reply = await _apply_until_stopped(job)
         reply = MaaFWApiReply(
             code=reply.code,
             message=reply.message,
             data=reply.data,
             job_id=job.job_id,
         )
-        return reply
     except asyncio.CancelledError:
         reply = MaaFWApiReply(code=500, message=UPDATE_INTERRUPTED, job_id=job.job_id)
         raise
@@ -168,7 +200,6 @@ async def _run_apply(job: _ManualUpdateJob) -> MaaFWApiReply:
             message=f"MFW 项目更新失败: {exc}",
             job_id=job.job_id,
         )
-        return reply
     finally:
         with _jobs_lock:
             job.result = reply or MaaFWApiReply.error(500, UPDATE_INTERRUPTED)
@@ -181,6 +212,16 @@ async def _run_apply(job: _ManualUpdateJob) -> MaaFWApiReply:
         )
 
 
+def _interrupted_before_start(job: _ManualUpdateJob) -> None:
+    # 后台组可在首次调度前关闭，此时 _run_apply 的 finally 还没有建立。
+    with _jobs_lock:
+        if job.finished_at is None:
+            job.result = MaaFWApiReply(
+                code=500, message=UPDATE_INTERRUPTED, job_id=job.job_id
+            )
+            job.finished_at = _now()
+
+
 async def apply_project_update(script_id: str) -> MaaFWApiReply:
     """``/maafw/update`` 的 ``apply``：在后台开始一次手动更新并等它结束。
 
@@ -188,25 +229,44 @@ async def apply_project_update(script_id: str) -> MaaFWApiReply:
     关掉前端）不影响后台的更新，结果留在登记里，由 ``/maafw/update/job`` 取回。
     """
 
-    # 脚本是否有效、能不能更新都由 update_project 判断（原样的 400 / 409），这里不先查一遍：
-    # 无效 ID 也只是登记一份「已结束、失败」的结果，与之前同步做完时的响应一致。
+    owner = _owner_for(script_id)
+    if not owner:
+        return MaaFWApiReply.error(400, "MFW 托管无效")
     # 查与登记之间没有 await：同一事件循环上并发的两次发起不会都起一份。
     job = _jobs.get(script_id)
     if job is not None and job.finished_at is None and job.task is not None:
+        if job.owner != owner:
+            return MaaFWApiReply.error(409, "原托管的更新尚未结束")
         _logger.info(
             f"MFW 手动更新已在进行（{job.started_at.isoformat(timespec='seconds')} 开始），"
             f"接上这一份: script={script_id}"
         )
     else:
-        job = _ManualUpdateJob(script_id=script_id, started_at=_now())
+        job = _ManualUpdateJob(script_id=script_id, owner=owner, started_at=_now())
+        spawn = service_slot.spawner()
+        if spawn is None or (handle := spawn(lambda: _run_apply(job))) is None:
+            return MaaFWApiReply.error(503, "当前无法启动更新作业，请稍后重试")
+        job.task = handle
+        handle.add_done_callback(lambda _: _interrupted_before_start(job))
         with _jobs_lock:
             _jobs[script_id] = job
-        job.task = asyncio.create_task(
-            _run_apply(job), name=f"maafw-manual-update-{script_id}"
-        )
         _logger.info(f"MFW 手动更新在后台开始: script={script_id}")
-    # shield：请求被取消（客户端断开）时只取消这次等待，后台更新照常跑完。
-    return await asyncio.shield(job.task)
+    # 只等待完成，不提取一次性结果，取消单个请求不会取消后台组里的作业。
+    assert job.task is not None
+    await job.task.wait_done()
+    if _owner_for(script_id) != owner:
+        return MaaFWApiReply.error(409, "更新期间托管已变更")
+    assert job.result is not None
+    return job.result
+
+
+def clear_update_jobs() -> None:
+    """停用时清理回放数据。执行中的作业仍由原任务组持有并负责等待收尾。"""
+    with _jobs_lock:
+        for job in _jobs.values():
+            if job.finished_at is None:
+                job.cancel_event.set()
+        _jobs.clear()
 
 
 def running_update_jobs() -> list[str]:
@@ -233,7 +293,7 @@ async def run_project_update(script_id: str, action: str) -> MaaFWApiReply:
 def _job_data(job: _ManualUpdateJob) -> MaaFWProjectUpdateJobData:
     with _jobs_lock:
         finished_at = job.finished_at
-        events = list(job.events)
+        events = [event.model_copy() for event in job.events]
         result = job.result
     job_result = None
     if finished_at is not None and result is not None:
@@ -258,15 +318,16 @@ async def project_update_job(script_id: str, *, wait: bool = False) -> MaaFWApiR
     取一次快照还原面板，再带 ``wait`` 等结果。
     """
 
-    try:
-        maafw_managed(script_id)
-    except (KeyError, ValueError, TypeError) as exc:
-        return MaaFWApiReply.error(400, f"MFW 脚本无效: {exc}")
+    owner = _owner_for(script_id)
+    if not owner:
+        return MaaFWApiReply.error(400, "MFW 托管无效")
 
     job = _jobs.get(script_id)
-    if job is None:
+    if job is None or job.owner != owner:
         return MaaFWApiReply(data=MaaFWProjectUpdateJobData())
     if wait and job.finished_at is None and job.task is not None:
         _logger.info(f"等待进行中的 MFW 手动更新结束: script={script_id}")
-        await asyncio.shield(job.task)
+        await job.task.wait_done()
+        if _owner_for(script_id) != owner:
+            return MaaFWApiReply.error(409, "等待更新期间托管已变更")
     return MaaFWApiReply(data=_job_data(job))

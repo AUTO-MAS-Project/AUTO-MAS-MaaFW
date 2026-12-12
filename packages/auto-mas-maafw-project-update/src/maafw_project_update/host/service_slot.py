@@ -46,15 +46,16 @@ def bind(
     _spawn = spawn
 
 
-def unbind(resolver: Any | None = None) -> None:
+def unbind(resolver: Any | None = None) -> bool:
     """解绑；给了 ``resolver`` 时只在槽里还是它时才解（重载时新实例可能已经绑上）。"""
 
     global _resolver, _loop, _spawn
     if resolver is not None and _resolver is not resolver:
-        return
+        return False
     _resolver = None
     _loop = None
     _spawn = None
+    return True
 
 
 def resolver() -> Any | None:

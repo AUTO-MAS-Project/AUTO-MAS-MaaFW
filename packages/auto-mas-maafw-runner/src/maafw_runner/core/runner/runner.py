@@ -67,7 +67,7 @@ except ImportError:  # pragma: no cover - 只有很老的 binding 会走到
 
 # worker 对 agent 环境只经门面 worker_api 导入（MFW 服务化实施方案 §5）；宿主侧起 worker 前
 # 核对借环境结果里回报的门面版本（host.agent_env_client.WORKER_API_VERSION）。
-from maafw_agent_env.core.worker_api import (
+from maafw_interface.agent_runtime.worker_api import (
     AGENT_PIP_CONSTRAINT_DIR_ENV,
     AGENT_PROGRAM_MISSING_HINT,
     agent_maafw_pip_constraint,
@@ -2955,7 +2955,7 @@ class MaaFWRunner:
             return
 
         self.send_log(f"[Python环境] 开始准备 {len(process_agents)} 个 Agent 环境")
-        from maafw_agent_env.core.worker_api import prepare_agent_envs
+        from maafw_interface.agent_runtime.worker_api import prepare_agent_envs
 
         # 项目没自带原生库时 agent 的 maafw 钉成本 worker 实际加载的 binding 版本（宿主备 runner
         # 环境时解析出的同一个，也在 job 的 PI_CLIENT_MAAFW_VERSION 里）。
@@ -4027,6 +4027,8 @@ class MaaFWRunner:
                     daemon=True,
                 )
                 self._signal_stop_thread = thread
+                # 命中与启动在同一临界区发布；锁内不等任务结束，join 仍由主线程在锁外执行。
+                thread.start()
         if thread is None:
             self._log_detail(
                 f"{DETAIL_LOG_PREFIX}信号节点 {name} 命中时没有任务在投递中，已忽略"
@@ -4035,7 +4037,6 @@ class MaaFWRunner:
         self._log_detail(
             f"{DETAIL_LOG_PREFIX}信号节点 {name} 命中：{signal}，正在停止当前任务"
         )
-        thread.start()
 
     def _log_unmatched_signal(self, name: str, texts: list[str] | None) -> None:
         key = (name, tuple(texts or ()))

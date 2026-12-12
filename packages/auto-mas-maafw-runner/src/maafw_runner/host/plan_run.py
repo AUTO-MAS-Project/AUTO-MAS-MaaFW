@@ -32,7 +32,7 @@ import time
 import uuid
 import zlib
 from collections.abc import AsyncIterator, Callable, Iterator, Mapping, Sequence
-from contextlib import contextmanager, suppress
+from contextlib import AsyncExitStack, contextmanager, suppress
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -256,7 +256,10 @@ def active_plan_runs() -> int:
     """此刻还没结束的 :meth:MaaFWPlanRun.run 个数（含借环境、起 worker 之前的准备阶段）。"""
 
     with _ACTIVE_RUNS_LOCK:
-        return _ACTIVE_RUNS
+        # 等待取消超时后，归还迟到租约的任务仍然需要服务解析器。
+        return _ACTIVE_RUNS + sum(
+            not task.done() for task in _ABANDONED_PREPARATION_CLEANUPS
+        )
 
 
 def _track_run(delta: int) -> None:
@@ -366,8 +369,21 @@ class MaaFWPlanRun:
             )
 
     async def _run_worker(self, *, run_deadline_at: float) -> MaaFWRunResult:
+        from auto_mas_core.services import wait_until_settled
+
+        resources = AsyncExitStack()
+        try:
+            return await self._execute_worker(run_deadline_at, resources)
+        finally:
+            # 等待所有已取得的资源退出，重复取消不能在回收中途释放运行计数。
+            await wait_until_settled(asyncio.ensure_future(resources.aclose()))
+
+    async def _execute_worker(
+        self, run_deadline_at: float, resources: AsyncExitStack
+    ) -> MaaFWRunResult:
         from auto_mas_core.host.utils_common_process_runner import create_subprocess
         from auto_mas_core.host.utils_common_process_scope import current_process_scope
+        from auto_mas_core.services import run_in_worker
 
         request = self._request
         plan = request.plan
@@ -442,25 +458,29 @@ class MaaFWPlanRun:
                     raise RuntimeError(agent_env_client.WORKER_API_MISMATCH_MESSAGE)
                 # 插件包：调用方不给就用四个包各自的父目录（worker 才导入得到它们）；agent 环境
                 # 那一份由借环境结果带回
-                import_paths = list(
-                    request.import_paths
-                    or worker_import_paths(lease.get("worker_paths"))
-                )
+                import_paths = list(request.import_paths or worker_import_paths())
                 return environment_from_borrow(lease, import_paths=import_paths)
             except Exception:
                 with suppress(Exception):
                     await agent_env_client.return_environment(resolver, fields)
                 raise
 
-        prepare_environment_task = asyncio.create_task(_prepare_environment())
-        try:
-            self._emit(MaaFWPlanRunStage(STAGE_ENVIRONMENT))
-            environment_ok = False
+        worker_id: str | None = None
+
+        async def release_lease() -> None:
             try:
-                runner_environment = await asyncio.shield(prepare_environment_task)
-                environment_ok = True
+                with suppress(Exception):
+                    await release_environment(runner_environment)
             finally:
-                self._emit(MaaFWPlanRunStage(STAGE_ENVIRONMENT, ok=environment_ok))
+                service.unregister_worker(worker_id)
+
+        self._emit(MaaFWPlanRunStage(STAGE_ENVIRONMENT))
+        prepare_environment_task = asyncio.create_task(_prepare_environment())
+        environment_ok = False
+        try:
+            runner_environment = await asyncio.shield(prepare_environment_task)
+            resources.push_async_callback(release_lease)
+            environment_ok = True
         except asyncio.CancelledError:
             # 取消要传进安装线程：borrow_stop 置位 agent 环境那边的令牌，正在跑的 uv/pip
             # 子进程会被终止。然后只等有限时间——后端关机时 Runtime 只给几秒，等不到就放弃，
@@ -473,10 +493,12 @@ class MaaFWPlanRun:
                 send_log=emit_log,
             )
             raise
+        finally:
+            self._emit(MaaFWPlanRunStage(STAGE_ENVIRONMENT, ok=environment_ok))
         history_dir = Path(request.attachment_root) / uuid.uuid4().hex
         await asyncio.to_thread(history_dir.mkdir, parents=True, exist_ok=True)
         history_stamp = "run"
-        worker_id: str | None = None
+        process: Any | None = None
         event_server: WorkerEventServer | None = None
         # 事件通道建不起来时的原因：worker.log 建好后写进去（这次运行退回 stdout 传事件）
         event_server_failure: str | None = None
@@ -596,14 +618,13 @@ class MaaFWPlanRun:
                         limit=WORKER_STREAM_LINE_LIMIT,
                     )
             worker_id = service.register_worker(process)
-        except BaseException:
+        finally:
+            # 即使子进程启动后的回调或登记失败，也要回收已创建的进程和管道。
             if event_server is not None:
-                event_server.close()
-            with suppress(Exception):
-                await release_environment(runner_environment)
-            service.unregister_worker(worker_id)
-            raise
-        self._process = process
+                resources.callback(event_server.close)
+            if process is not None:
+                self._process = process
+                resources.push_async_callback(self.stop)
         self._point("run")
         result_payload: dict[str, Any] | None = None
         result_received = asyncio.Event()
@@ -617,24 +638,25 @@ class MaaFWPlanRun:
         native_log_path = history_dir / f"{history_stamp}.maafw.log"
         framework_log_writer: _FrameworkLogWriter | None = None
 
+        async def close_writer() -> None:
+            nonlocal framework_log_writer
+            writer, framework_log_writer = framework_log_writer, None
+            if writer is not None:
+                try:
+                    await asyncio.to_thread(writer.close)
+                except Exception as exc:
+                    emit_log(f"MaaFW worker 日志保存不完整: {exc}")
+
+        resources.push_async_callback(close_writer)
         try:
-            writer = _FrameworkLogWriter(worker_log_path)
-            await asyncio.to_thread(writer.start)
-            framework_log_writer = writer
+            framework_log_writer = _FrameworkLogWriter(worker_log_path)
+            # start 在工作线程中等待文件就绪，取消时不能让 close 抢在 start 前执行。
+            await run_in_worker(framework_log_writer.start)
             # 临时目录收尾就删，文件以附件归档进历史记录：路径只进后端日志，不进账号日志
             logger.info(f"MaaFW worker 日志写入中: {worker_log_path}")
         except Exception as exc:
-            if framework_log_writer is not None:
-                with suppress(Exception):
-                    await asyncio.to_thread(framework_log_writer.close)
-                framework_log_writer = None
+            await close_writer()
             emit_log(f"MaaFW worker 日志创建失败: {exc}")
-        except BaseException:
-            # 在这里被停止：事件通道还没交给读取任务、下面的收尾也走不到，先关掉它（worker
-            # 由 run 结束）。不关的话管道句柄留在宿主里一直不释放。
-            if event_server is not None:
-                event_server.close()
-            raise
 
         def write_framework_log(source: str, message: str) -> None:
             if framework_log_writer is None:
@@ -812,22 +834,12 @@ class MaaFWPlanRun:
                     if isinstance(result, Exception):
                         raise result
 
-        try:
-            returncode = await self._wait_worker_exit(process, result_received)
-            await drain_readers(propagate_errors=True)
-        finally:
-            if process.returncode is None:
+        async def finish_worker() -> None:
+            try:
                 await self.stop()
-            elif self._process is process:
-                self._process = None
-            await drain_readers(propagate_errors=False)
-            if event_server is not None:
-                event_server.close()
-            if framework_log_writer is not None:
-                try:
-                    await asyncio.to_thread(framework_log_writer.close)
-                except Exception as exc:
-                    emit_log(f"MaaFW worker 日志保存不完整: {exc}")
+            finally:
+                await drain_readers(propagate_errors=False)
+            await close_writer()
             try:
                 copied = await asyncio.to_thread(
                     _copy_native_debug_log_delta,
@@ -897,10 +909,10 @@ class MaaFWPlanRun:
                             display_name=image.name,
                         )
                     )
-            with suppress(Exception):
-                await release_environment(runner_environment)
-            service.unregister_worker(worker_id)
 
+        resources.push_async_callback(finish_worker)
+        returncode = await self._wait_worker_exit(process, result_received)
+        await drain_readers(propagate_errors=True)
         if result_payload is not None:
             return MaaFWRunResult.model_validate(result_payload)
         message = f"MaaFW runner worker exited without result: {returncode}"
@@ -951,6 +963,7 @@ class MaaFWPlanRun:
             for task in (exit_task, result_task):
                 if not task.done():
                     task.cancel()
+            await asyncio.gather(exit_task, result_task, return_exceptions=True)
 
     async def stop(self) -> None:
         """结束正在跑的 worker（整轮超时、被取消、结果回传后不退出、调用方停止任务时）。
@@ -1014,7 +1027,6 @@ async def _abandon_environment_preparation(
     """
     from auto_mas_core.host.utils_common_process_scope import current_process_scope
 
-
     async def release_after_prepare() -> None:
         try:
             prepared_after_cancel = await prepare_task
@@ -1023,6 +1035,15 @@ async def _abandon_environment_preparation(
         with suppress(Exception):
             # release 是 agent 环境的 borrow_return（异步服务调用）
             await release(prepared_after_cancel)
+
+    def forget_cleanup(task: asyncio.Task[None]) -> None:
+        with _ACTIVE_RUNS_LOCK:
+            _ABANDONED_PREPARATION_CLEANUPS.discard(task)
+
+    def retain_cleanup() -> None:
+        with _ACTIVE_RUNS_LOCK:
+            _ABANDONED_PREPARATION_CLEANUPS.add(cleanup_task)
+        cleanup_task.add_done_callback(forget_cleanup)
 
     cleanup_task = asyncio.create_task(release_after_prepare())
     scope = current_process_scope.get()
@@ -1033,8 +1054,7 @@ async def _abandon_environment_preparation(
     try:
         await asyncio.wait_for(asyncio.shield(cleanup_task), timeout=grace_seconds)
     except asyncio.TimeoutError:
-        _ABANDONED_PREPARATION_CLEANUPS.add(cleanup_task)
-        cleanup_task.add_done_callback(_ABANDONED_PREPARATION_CLEANUPS.discard)
+        retain_cleanup()
         if send_log is not None:
             send_log(
                 "[MaaFW Runner] 环境准备未能在 "
@@ -1042,8 +1062,7 @@ async def _abandon_environment_preparation(
             )
     except asyncio.CancelledError:
         # 再次被取消：同样不再等，收尾留给后台任务。
-        _ABANDONED_PREPARATION_CLEANUPS.add(cleanup_task)
-        cleanup_task.add_done_callback(_ABANDONED_PREPARATION_CLEANUPS.discard)
+        retain_cleanup()
 
 
 # ---------------------------------------------------------------------------
@@ -1527,7 +1546,6 @@ def sweep_legacy_runner_jobs() -> None:
     首次访问时整体迁过来再清）。目录本身不再新建。
     """
     from auto_mas_core.utils import io as _utils_io
-
 
     jobs_dir = Path.cwd() / "data" / "maafw_runner_jobs"
     _utils_io.migrate_legacy_dir(Path.cwd() / "runtime" / "maafw_runner_jobs", jobs_dir)

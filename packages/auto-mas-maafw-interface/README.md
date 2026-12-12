@@ -1,6 +1,6 @@
 # auto-mas-maafw-interface
 
-MaaFramework ProjectInterface（`interface.json`）的解析与运行计划库，从 AUTO-MAS 宿主的 MFW 引擎原样搬出。运行时只依赖 pydantic、json5。
+MaaFramework ProjectInterface（`interface.json`）的解析、运行计划及 Agent 运行库。解析只依赖 pydantic、json5。Agent 运行库还依赖 packaging 和 `auto-mas-maafw-native`，整个包可在没有宿主 SDK 的环境导入。
 
 ## 对外接口
 
@@ -15,6 +15,7 @@ MaaFramework ProjectInterface（`interface.json`）的解析与运行计划库�
 | `maafw_interface.log_redact` | `DETAIL_LOG_PREFIX`、`HOME_TOKEN`、`mask_home_path` 等 |
 | `maafw_interface.run_redaction` | 运行日志按值打码（`secret_log_variants`、`redact_secret_text` 等） |
 | `maafw_interface.service_calls` | MFW 一族跨插件服务调用的通用部分：调用方的起止轮询、取消收尾、忙重试，提供方的句柄表；只用标准库 |
+| `maafw_interface.agent_runtime.worker_api` | worker 与 Agent 环境插件共用的 v1 接口，提供 Agent 环境准备、兼容脚本和 pip 版本约束 |
 
 和宿主原代码不同的地方（其余一律照搬）：
 

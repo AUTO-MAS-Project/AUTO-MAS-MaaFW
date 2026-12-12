@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from pydantic import BaseModel, Field
 
-from maafw_interface.interface.agent_command import MaaFWAgentCommandPlan
+from ...interface.agent_command import MaaFWAgentCommandPlan
 
 
 class MaaFWAgentEnvPrepareResult(BaseModel):

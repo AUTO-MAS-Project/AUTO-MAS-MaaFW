@@ -24,7 +24,7 @@ from typing import TYPE_CHECKING, Any
 from ._logging import get_logger
 
 if TYPE_CHECKING:
-    from app.models.emulator import DeviceInfo
+    from auto_mas_core.devices import DeviceInfo
 
 # 与任务类同一个名字：后端日志里这段流程的行照旧记在「MaaFW 插件自动代理」下
 logger = get_logger("MaaFW 插件自动代理")
@@ -126,7 +126,6 @@ async def workstation_lock_reason(
     """
     from auto_mas_core.utils import IS_WINDOWS
     from auto_mas_core.utils import display as _utils_display
-
 
     if not IS_WINDOWS or controller_type not in DESKTOP_CONTROLLER_TYPES:
         return None

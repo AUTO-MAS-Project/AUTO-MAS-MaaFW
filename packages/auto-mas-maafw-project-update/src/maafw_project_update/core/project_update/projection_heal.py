@@ -23,8 +23,8 @@ latest，运行前检查也只会说「已是最新」。这里给这些载荷�
    允许它顶替同版本的 latest）→ 由调用方切视图、同步同组脚本。重建失败时把取回的文件交给
    调用方（``fallback``）直接放进触发脚本的视图，本次照常运行。
 
-零宿主耦合：标准库、``httpx``、``json5`` 与本包内的模块（GitHub Release 的资产查找复用
-``updater`` 里的实现，只在真要联网时才导入）。
+通过宿主 SDK 复用区间读取器。GitHub Release 的资产查找复用
+``updater`` 里的实现，只在真要联网时才导入。
 
 按区间读远端 zip 的零件（:class:`RangeHTTPReader`、:func:`package_entries`、
 :func:`read_entry`、:func:`write_archive_skeleton`）也给 GitHub 源的区间差量更新用
@@ -51,21 +51,12 @@ from urllib.parse import urlsplit
 
 import httpx
 import json5
-
-try:
-    from auto_mas_core.host.utils_common_zip_range import (
-        HealSkip,
-        RangeHTTPReader,
-        RangeReadCancelled,
-        format_size,
-    )
-except ImportError:  # 宿主的 SDK 还没有这个出口（迁移分支合入 SDK 第三组之前）
-    from app.utils.common.zip_range import (
-        HealSkip,
-        RangeHTTPReader,
-        RangeReadCancelled,
-        format_size,
-    )
+from auto_mas_core.host.utils_common_zip_range import (
+    HealSkip,
+    RangeHTTPReader,
+    RangeReadCancelled,
+    format_size,
+)
 
 from .apply import _EntryBoundary
 from .contracts import (

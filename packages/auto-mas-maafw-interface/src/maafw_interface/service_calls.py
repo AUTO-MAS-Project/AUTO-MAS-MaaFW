@@ -164,10 +164,12 @@ async def call_service(
     interval: float = BUSY_RETRY_INTERVAL_SECONDS,
     fuse: float = BUSY_RETRY_FUSE_SECONDS,
     clock: Callable[[], float] = time.monotonic,
+    **service_kwargs: Any,
 ) -> Any:
     """调一次服务（同步或异步方法都行），提供方暂停准入时退避重试，每次尝试都重新 ``require``。
 
     提供方方法收一个字典参数；返回值原样交回。提供方自己抛的别的异常原样上抛（那是它的 bug）。
+    ``service_kwargs`` 只向方法薄传递本进程借用资源，不保存或管理其生命周期。
     调用方被取消时 ``CancelledError`` 照常穿出，不再重试。
     """
 
@@ -175,7 +177,7 @@ async def call_service(
     while True:
         method = require_service(resolver, name)
         try:
-            value = method(_payload(request))
+            value = method(_payload(request), **service_kwargs)
             if inspect.isawaitable(value):
                 value = await value
             return value
@@ -401,7 +403,9 @@ class ServiceOperation:
             _BACKGROUND.add(self._stop_task)
             self._stop_task.add_done_callback(_background_done)
 
-    async def run(self, request: Mapping[str, Any] | None = None) -> dict[str, Any]:
+    async def run(
+        self, request: Mapping[str, Any] | None = None, **start_kwargs: Any
+    ) -> dict[str, Any]:
         self._loop = asyncio.get_running_loop()
         start_task = asyncio.ensure_future(
             call_service(
@@ -409,6 +413,7 @@ class ServiceOperation:
                 f"{self.family}_start",
                 request,
                 **self._call_options,
+                **start_kwargs,
             )
         )
         try:
@@ -822,9 +827,24 @@ class HandleTable:
             handle = secrets.token_hex(16)
         job = ServiceJob(self, family, handle, loop)
         self._jobs[handle] = job
-        job.task = asyncio.create_task(
-            self._run(job, job_fn, failure_code, cancelled_result)
+        stopped = dict(
+            cancelled_result
+            or {"ok": False, "code": CODE_CANCELLED, "message": "", "detail": {}}
         )
+        work = self._run(job, job_fn, failure_code, stopped)
+        try:
+            job.task = asyncio.create_task(work)
+        except BaseException:
+            work.close()
+            self._jobs.pop(handle, None)
+            raise
+
+        def finish_if_cancelled(task: asyncio.Task[Any]) -> None:
+            # start 紧跟 stop 时，任务可能尚未进入 _run，协程内接不到取消。
+            if task.cancelled() and not job.finished:
+                self._finish(job, stopped)
+
+        job.task.add_done_callback(finish_if_cancelled)
         return {"ok": True, "handle": handle, "stop_grace": stop_grace}
 
     async def _run(
@@ -832,7 +852,7 @@ class HandleTable:
         job: ServiceJob,
         job_fn: Callable[[ServiceJob], Awaitable[Mapping[str, Any]]],
         failure_code: str,
-        cancelled_result: Mapping[str, Any] | None,
+        cancelled_result: dict[str, Any],
     ) -> None:
         try:
             value = await job_fn(job)
@@ -843,13 +863,13 @@ class HandleTable:
                     failure_code, ServiceProtocolError("作业没有返回结果字典")
                 )
         except asyncio.CancelledError:
-            result = dict(
-                cancelled_result
-                or {"ok": False, "code": CODE_CANCELLED, "message": "", "detail": {}}
-            )
+            result = cancelled_result
         except Exception as exc:  # noqa: BLE001 - 作业里的异常都进结果
             logger.warning(f"{job.family} 作业异常: {exc!r}", exc_info=True)
             result = exception_result(failure_code, exc)
+        self._finish(job, result)
+
+    def _finish(self, job: ServiceJob, result: dict[str, Any]) -> None:
         job.result = result
         job.finished = True
         job.finished_at = self._clock()
@@ -946,9 +966,11 @@ class HandleTable:
 
         self.stop_all(reason)
         tasks = [job.task for job in self.active() if job.task is not None]
-        if tasks and timeout > 0:
-            await asyncio.wait(tasks, timeout=timeout)
-        self._clear()
+        try:
+            if tasks and timeout > 0:
+                await asyncio.wait(tasks, timeout=timeout)
+        finally:
+            self._clear()
 
     def abort_all(self, reason: str | None = None) -> None:
         """停用（``on_disable``）用：置停止、取消全部作业任务，清表。"""
@@ -966,6 +988,12 @@ class HandleTable:
         for job in jobs:
             if job.finished:
                 self._discard(job)
+            elif job.task is not None:
+                # 超时、停用或退出本身被取消时，不能提前交回租约。保留任务到
+                # 真实终态，_finish 按已脱手的作业处理且只回收一次。
+                job.detached = True
+                _BACKGROUND.add(job.task)
+                job.task.add_done_callback(_background_done)
 
     def _discard(self, job: ServiceJob) -> None:
         if self._on_discard is None:

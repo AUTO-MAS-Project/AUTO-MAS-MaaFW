@@ -80,7 +80,7 @@ def resolve_runtime_pool_route() -> MaaFWRuntimePoolRoute:
     循环上整个后端都跟着停住。
     """
 
-    from maafw_agent_env.core.runtime_pool import MaaFWRuntimePoolService
+    from maafw_interface.agent_runtime.runtime_pool import MaaFWRuntimePoolService
 
     return runtime_pool_route_from_service(MaaFWRuntimePoolService())
 

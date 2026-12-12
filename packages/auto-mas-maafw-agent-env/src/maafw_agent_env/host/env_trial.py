@@ -46,14 +46,15 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
 
-from maafw_agent_env.core.agent_env.import_check import (
+from maafw_interface.agent_runtime.agent_env.import_check import (
     KIND_AGENT_MODULE_MISSING,
     MaaFWAgentImportMissingError,
     check_agent_plan_imports,
     describe_missing_agent_modules,
     log_agent_import_reports,
 )
-from ..core.path_key import resolved_path_str
+from maafw_interface.path_key import resolved_path_str
+
 from ._logging import get_logger
 
 # 这几行告警原先在 ``precheck.py`` 里记，沿用它的 logger 名。
@@ -134,7 +135,7 @@ def check_staging_agent_imports(
     """
 
     try:
-        from maafw_agent_env.core.agent_env import MaaFWAgentEnvService
+        from maafw_interface.agent_runtime.agent_env import MaaFWAgentEnvService
         from maafw_interface.interface import load_interface_model_cached
 
         interface = load_interface_model_cached(root)

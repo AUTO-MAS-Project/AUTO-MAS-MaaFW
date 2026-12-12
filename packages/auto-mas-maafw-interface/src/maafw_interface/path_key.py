@@ -5,8 +5,7 @@ Windows 上别的线程正在创建或替换路径上的某级目录时，CPytho
 normcase / casefold / 哈希当键，同一个目录就会算出两个键：interface 的内存缓存键与磁盘缓存文件名
 都会偏。「resolve 之后当键」的地方一律经 :func:`resolved_path_str` 取字符串。
 
-本库不依赖别的积木包，所以自己放一份；agent 环境积木（``maafw_agent_env.core.path_key``）与项目更新
-积木（``maafw_project_update.core.path_key``）里有同样的两份，三边不互相导入。
+解析和 Agent 运行库共用这个模块。项目更新的同名函数保持相同的路径语义。
 """
 
 from __future__ import annotations

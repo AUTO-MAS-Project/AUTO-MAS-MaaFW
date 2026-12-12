@@ -4,12 +4,13 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "auto-mas-maafw-native"
-version = "0.3.0"
+version = "0.3.1"
 description = "MaaFramework 原生库识别工具"
 readme = "README.md"
 requires-python = ">=3.12,<3.13"
 license = "AGPL-3.0-or-later"
 authors = [{ name = "AUTO-MAS Team" }]
+keywords = ["auto-mas-library"]
 dependencies = ["packaging>=25,<26"]
 
 [tool.setuptools]

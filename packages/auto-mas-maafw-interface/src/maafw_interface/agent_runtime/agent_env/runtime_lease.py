@@ -22,11 +22,6 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Callable
 
-from packaging.requirements import InvalidRequirement, Requirement
-from packaging.version import InvalidVersion, Version
-
-from maafw_interface.interface.agent_command import MaaFWAgentCommandPlan
-from maafw_interface.interface.models import MaaFWAgent
 from maafw_native.architecture import supported_architecture_target
 from maafw_native.project_runtime import project_maafw_runtime_path
 from maafw_native.requirement import (
@@ -39,6 +34,11 @@ from maafw_native.versions import (
     normalize_maafw_requirement,
     requirement_distribution_name,
 )
+from packaging.requirements import InvalidRequirement, Requirement
+from packaging.version import InvalidVersion, Version
+
+from ...interface.agent_command import MaaFWAgentCommandPlan
+from ...interface.models import MaaFWAgent
 from ..runtime_pool import (
     ExtraPackagesInstaller,
     MaaFWRuntimePool,

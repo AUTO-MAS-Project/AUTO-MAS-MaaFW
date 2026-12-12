@@ -47,6 +47,9 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any, Literal, TypeVar
 
+from auto_mas_core.host.utils import get_logger, sanitize_log_message
+from auto_mas_core.host.utils_common_process_scope import current_process_scope
+
 from maafw_project_update.core.file_lockers import describe_lockers_async
 from maafw_project_update.core.project_update.payloads import (
     lineage_info_from_interface,
@@ -83,13 +86,12 @@ from maafw_project_update.host.update_credentials import (
     resolve_update_proxy_url,
 )
 from maafw_project_update.host.view_heal import heal_projection
-from auto_mas_core.host.utils import get_logger, sanitize_log_message
-from auto_mas_core.host.utils_common_process_scope import current_process_scope
 
 if TYPE_CHECKING:  # pragma: no cover
     from auto_mas_core.host.models_schema import DownloadRequest
-    from maafw_project_update.host.update_session import UpdateProxy
     from auto_mas_core.host.task_run_flow import PointState, RunStage
+
+    from maafw_project_update.host.update_session import UpdateProxy
 
 # 与管理器同一个名字：后端日志里这段流程的行照旧记在「MFW 内置运行」下
 logger = get_logger("MFW 内置运行")
@@ -599,6 +601,7 @@ async def discover_prefetch(request: MaaFWProjectRequest) -> list[DownloadReques
     """按项目更新模式和凭据发现可用更新，跳过跟随源码的项目并返回发行文件下载需求。"""
 
     from auto_mas_core.host.models_schema import DownloadRequest
+
     from maafw_project_update.core.project_update.updater import (
         discover_maafw_project_update,
     )
@@ -1480,37 +1483,17 @@ class MaaFWProjectSession:
         # ``task.cancel()`` 会在下面的 await 上抛出，但工作线程不会自己停——
         # 取消得靠令牌传进去，做法与 ``plan_run`` 的准备路径一致。
         cancel_event = threading.Event()
-        # 装依赖走的代理与更新下载同一份：托管级优先，留空跟随全局。
-        proxy_url = _update_proxy(shape).url
         health_warnings: list[str] = []
-        from maafw_project_update.host.env_confirm import (
-            resolve_prepare_environment,
-        )
-
-        prepare_environment = resolve_prepare_environment()
-        prepare_task = asyncio.create_task(
-            asyncio.to_thread(
-                prepare_environment,
-                project_path,
-                cancel_event,
-                self._threadsafe_log(),
-                proxy_url=proxy_url,
-                # 运行时口径：自带 Python 检查没通过也照常跑（报错照跑）
-                lenient_health_check=True,
-                health_warnings_out=health_warnings,
-            )
-        )
-
         process_scope = current_process_scope.get()
-        if process_scope is not None:
-            process_scope.retain_worker(prepare_task)
-
+        prepare_task: asyncio.Task[bool] | None = None
         handed_off = False
 
         async def abort_prepare() -> None:
             # 置位后正在跑的 uv 子进程会被终止。只等有限时间：等到了就在放开
             # 项目锁之前收干净，等不到也不再拖着关机。
             nonlocal handed_off
+            if prepare_task is None:
+                return
             cancel_event.set()
             if process_scope is None or not process_scope.closed:
                 with suppress(BaseException):
@@ -1532,6 +1515,28 @@ class MaaFWProjectSession:
             )
 
         try:
+            # 解析服务、读取代理或创建任务失败时也必须交回已取得的预约。
+            from maafw_project_update.host.env_confirm import (
+                resolve_prepare_environment,
+            )
+
+            work = asyncio.to_thread(
+                resolve_prepare_environment(),
+                project_path,
+                cancel_event,
+                self._threadsafe_log(),
+                proxy_url=_update_proxy(shape).url,
+                # 运行时口径：自带 Python 检查没通过也照常跑（报错照跑）
+                lenient_health_check=True,
+                health_warnings_out=health_warnings,
+            )
+            try:
+                prepare_task = asyncio.create_task(work)
+            except BaseException:
+                work.close()
+                raise
+            if process_scope is not None:
+                process_scope.retain_worker(prepare_task)
             if not await self._await_or_stop(prepare_task):
                 # 收尾里的确认：外层取消被基类挡住，停止经 :meth:`stop` 传进来。
                 self.outcome = "stopped"

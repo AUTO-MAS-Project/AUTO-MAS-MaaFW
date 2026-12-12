@@ -51,7 +51,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from maafw_agent_env.core.path_key import resolved_path_str
+from maafw_interface.path_key import resolved_path_str
 
 from ._logging import get_logger
 

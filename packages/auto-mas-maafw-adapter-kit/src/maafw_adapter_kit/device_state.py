@@ -18,7 +18,7 @@ from maafw_interface.runner.game_package import resolve_game_package
 from maafw_interface.runner.models import MaaFWRunPlan
 
 if TYPE_CHECKING:
-    from app.models.emulator import DeviceInfo
+    from auto_mas_core.devices import DeviceInfo
 
 Log = Callable[[str], None]
 

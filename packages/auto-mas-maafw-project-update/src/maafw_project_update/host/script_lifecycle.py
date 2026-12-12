@@ -2,14 +2,13 @@
 #   Copyright © 2025-2026 AUTO-MAS Team
 #   SPDX-License-Identifier: AGPL-3.0-or-later
 
-"""复制、删除托管时的 MFW 视图与运行池策略（给专项的托管生命周期钩子调）。
+"""复制、删除托管时的 MFW 视图与运行池策略。
 
-搬自宿主 ``app/task/MaaFW/seams/script_lifecycle.py``，行为不变。宿主内置时由配置回调
-（``ScriptConfigHandler`` 的 ``clone_script`` / ``cleanup_script_files`` / ``after_script_removal``）调；
-插件形态下由专项覆盖 ``ScriptAdapterPlugin`` 的钩子后调这里：
+搬自宿主 ``app/task/MaaFW/seams/script_lifecycle.py``。专项通过 adapter-kit 的配置集合
+信号登记提交回调，再经项目服务调用这里，不再覆写托管生命周期钩子：
 
-- ``on_script_cloned(source, target)`` → :func:`clone_script`（``owner`` 传本专项登记的属主名）；
-- ``on_script_removed(script_id)`` → :func:`cleanup_script_files`，再 :func:`after_script_removal`。
+- 托管复制提交后调用 :func:`clone_script`（``owner`` 传本专项登记的属主名）；
+- 托管删除提交后调用 :func:`cleanup_script_files`，再 :func:`after_script_removal`。
 
 视图不放在 ``data/<uid>/`` 下（避免进配置备份的整目录快照），所以宿主删 ``data/<uid>`` 时不会顺手删它，
 要在这里删。

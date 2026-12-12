@@ -3,8 +3,8 @@
 每个操作一个服务名，映射到插件上同名的 async 方法（实现在 ``host/services.py``，契约在
 ``contract.py``）。0.2 的分发式服务 ``maafw.agent_env.v1``（``call(op, …)``）已删（MFW 服务化实施方案
 §2.1），版本走 ``maafw.agent_env.v1.version``。运行（``maafw_runner``）和项目更新
-（``maafw_project_update``）的宿主侧只经这些服务调本包；只有运行的 worker 子进程经门面
-``maafw_agent_env.core.worker_api`` 导入。
+（``maafw_project_update``）只经这些服务调本包。worker 和本包共用
+``maafw_interface.agent_runtime``。
 
 规则 L：本模块和它顶层的整条导入链里不出现别的插件包，只依赖 SDK。
 
@@ -18,7 +18,7 @@ from typing import TYPE_CHECKING, Any
 
 #: 发行名与版本，``version`` 操作原样返回。
 DISTRIBUTION = "auto-mas-maafw-agent-env"
-VERSION = "0.3.1"
+VERSION = "0.4.0"
 
 #: 本插件提供的服务族；每个操作的服务名是 ``<族>.<操作>``，族名本身不登记。
 SERVICE = "maafw.agent_env.v1"

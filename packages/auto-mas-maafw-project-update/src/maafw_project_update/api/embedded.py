@@ -35,14 +35,8 @@ from auto_mas_core.host.models_schema import (
     MaaFWEmbeddedProjection,
     MaaFWEmbeddedSourceItem,
     MaaFWEmbeddedStatusData,
-    WSMaaFWEnvPrepareProgressData,
 )
-from maafw_project_update.api.common import (
-    MaaFWApiReply,
-    logger,
-    maafw_group_members,
-    maafw_managed,
-)
+from auto_mas_core.services import wait_until_settled
 from maafw_interface.interface.loader import (
     load_interface_model,
     load_interface_model_cached,
@@ -51,6 +45,13 @@ from maafw_interface.interface.preview import (
     interface_display_name,
 )
 from maafw_interface.log_redact import mask_home_path
+
+from maafw_project_update.api.common import (
+    MaaFWApiReply,
+    logger,
+    maafw_group_members,
+    maafw_managed,
+)
 from maafw_project_update.core.project_update.projection import (
     discover_project_interface,
 )
@@ -164,14 +165,12 @@ async def _embed_from_source(script_id: str, source_path: str) -> tuple[None, st
             follow = follow_source_switch_on(script_config)
             channel = import_channel(script_id, script_config)
             proxy_url = resolve_update_proxy_url(script_config)
-            publish = _embedded_import_publisher(script_id)
-            # 扫目录、建计划尚无进度，先让页面显示正在导入。
-            publish("importing", "running", "正在扫描项目目录", None)
+            logger.debug(f"MFW 托管 {script_id} 正在扫描项目目录")
             imported = await asyncio.to_thread(
                 import_embedded_project,
                 script_id,
                 source_path,
-                progress=_embedded_import_progress(publish),
+                progress=_embedded_import_progress(script_id),
                 channel=channel,
                 follow_source=follow,
                 proxy_url=proxy_url,
@@ -195,24 +194,12 @@ async def _embed_from_source(script_id: str, source_path: str) -> tuple[None, st
         # 源码形态由新报告决定，按导入后的实际渠道传播。
         channel = effective_channel(script_id, maafw_managed(script_id))
         await _propagate_view_to_group(script_id, channel)
-        publish("imported", "success", "导入完成", 100.0)
+        logger.debug(f"MFW 托管 {script_id} 导入完成")
         return ""
 
     try:
-        work = asyncio.create_task(complete_import())
-        try:
-            error = await asyncio.shield(work)
-        except asyncio.CancelledError:
-            # 线程不能中断；视图与配置写回须做完，重复取消也不能提前放预约。
-            while not work.done():
-                try:
-                    await asyncio.shield(work)
-                except (asyncio.CancelledError, Exception):
-                    if work.done():
-                        break
-            if not work.cancelled():
-                work.exception()
-            raise
+        # 线程不能中断；视图与配置写回须做完，重复取消也不能提前放预约。
+        error = await wait_until_settled(asyncio.ensure_future(complete_import()))
     except EmbeddedProjectError as exc:
         log_failure(str(exc))
         return None, str(exc)
@@ -262,39 +249,8 @@ async def _propagate_view_to_group(script_id: str, channel: str) -> None:
         )
 
 
-_EmbeddedImportPublish = Callable[[str, str, str, float | None], None]
-
-
-def _embedded_import_publisher(script_id: str) -> _EmbeddedImportPublish:
-    """导入进度走运行环境准备那条 WS 通道（同一个托管 id）：页面早就订着它，
-    两件事不会同时发生，用 ``stage=importing / imported`` 区分。"""
-
-    from auto_mas_core.host.core import Publisher
-    from auto_mas_core.host.core_ws import protocol as ws_protocol
-
-    loop = asyncio.get_running_loop()
-
-    def publish(stage: str, status: str, message: str, percent: float | None) -> None:
-        data = WSMaaFWEnvPrepareProgressData(
-            stage=stage, status=status, message=message, percent=percent
-        )
-        # 导入跑在工作线程里，回调要跨回事件循环才能发 WS
-        asyncio.run_coroutine_threadsafe(
-            Publisher.send(
-                id=script_id,
-                type=ws_protocol.MAAFW_ENV_PREPARE_PROGRESS,
-                data=data,
-            ),
-            loop,
-        )
-
-    return publish
-
-
-def _embedded_import_progress(
-    publish: _EmbeddedImportPublish,
-) -> Callable[[int, int], None]:
-    """把投影的字节进度节流成百分比事件：至少涨 1 个点或隔 0.5 秒才推一次，满了必推。"""
+def _embedded_import_progress(script_id: str) -> Callable[[int, int], None]:
+    """复制进度在工作线程内写入调试日志，按百分比和时间节流。"""
 
     last_percent = -1.0
     last_at = 0.0
@@ -306,12 +262,7 @@ def _embedded_import_progress(
         if percent < 100 and percent - last_percent < 1 and now - last_at < 0.5:
             return
         last_percent, last_at = percent, now
-        publish(
-            "importing",
-            "running",
-            f"正在复制项目文件 {percent:.0f}%",
-            round(percent, 1),
-        )
+        logger.debug(f"MFW 托管 {script_id} 正在复制项目文件 {percent:.0f}%")
 
     return on_progress
 
@@ -427,6 +378,7 @@ async def reimport_embedded(script_id: str, source_path: str | None) -> MaaFWApi
         )
     # 来源与导入报告已在同一段受保护的导入操作中提交。
     _reconcile_pool_after_copy_change("reimport", copy_dir, previous_version)
+    await owners.notify_project_ready(script_id)
     data = await embedded_status_data(script_id, maafw_managed(script_id))
     # 副本、来源、省了多少这些细节只进运行环境日志（见 embedded_summary_lines），
     # 页面上就是一句「项目已导入」
@@ -466,25 +418,22 @@ async def sync_embedded(script_id: str) -> MaaFWApiReply:
     reservation = await try_reserve_project_path(view)
     if reservation is None:
         return MaaFWApiReply.error(400, EMBEDDED_SYNC_OCCUPIED)
-    publish = _embedded_import_publisher(script_id)
     try:
-        publish("importing", "running", "正在从来源目录同步", None)
+        logger.debug(f"MFW 托管 {script_id} 正在从来源目录同步")
         imported = await asyncio.to_thread(
             import_embedded_project,
             script_id,
             source,
-            progress=_embedded_import_progress(publish),
+            progress=_embedded_import_progress(script_id),
             follow_source=True,
             owner=script_config.owner_name,
         )
-        publish("imported", "success", "同步完成", 100.0)
     except EmbeddedProjectError as exc:
         logger.warning(
             mask_home_path(
                 redact_text(f"MFW 托管 {script_id} 从 {source} 立即同步失败：{exc}")
             )
         )
-        publish("imported", "failed", str(exc), None)
         return MaaFWApiReply.error(400, f"同步失败：{_import_failure_reason(str(exc))}")
     except Exception as exc:  # noqa: BLE001 - 文件系统异常也要原样给用户
         logger.opt(exception=True).warning(
@@ -492,7 +441,6 @@ async def sync_embedded(script_id: str) -> MaaFWApiReply:
                 redact_text(f"MFW 托管 {script_id} 从 {source} 立即同步失败：{exc}")
             )
         )
-        publish("imported", "failed", str(exc), None)
         return MaaFWApiReply.error(400, f"同步失败：{type(exc).__name__}: {exc}")
     finally:
         await release_project_path(reservation)
@@ -515,6 +463,7 @@ async def sync_embedded(script_id: str) -> MaaFWApiReply:
     except RuntimeError as exc:
         # 同步完、写回之前脚本刚好开跑（配置锁住）：视图已经是新的，报告下次运行前写回。
         logger.warning(f"MFW 托管 {script_id} 立即同步后写回导入记录失败：{exc}")
+    await owners.notify_project_ready(script_id)
     data = await embedded_status_data(script_id, maafw_managed(script_id))
     return MaaFWApiReply(message=message, data=data)
 
@@ -700,13 +649,13 @@ def _view_architecture_warnings(view: Path, source: Path | None) -> list[str]:
     ``nativePluginPaths`` 优先，缺省 ``plugins/``）。
     """
 
-    from maafw_native.project_runtime import (
-        describe_plugin_architecture_mismatch,
-        describe_project_runtime_architecture_mismatch,
-    )
     from maafw_interface.runner.run_plan import (
         MaaFWRunPlanError,
         _build_native_plugin_paths,
+    )
+    from maafw_native.project_runtime import (
+        describe_plugin_architecture_mismatch,
+        describe_project_runtime_architecture_mismatch,
     )
 
     messages: list[str] = []
@@ -911,6 +860,7 @@ async def clone_embedded(script_id: str, source_script_id: str) -> MaaFWApiReply
         ),
     )
     _reconcile_pool_after_copy_change("clone", target_dir, previous_version)
+    await owners.notify_project_ready(script_id)
     data = await embedded_status_data(script_id, maafw_managed(script_id))
     source_name = str(source_config.Info.Name or source_script_id[:8])
     if imported is not None:

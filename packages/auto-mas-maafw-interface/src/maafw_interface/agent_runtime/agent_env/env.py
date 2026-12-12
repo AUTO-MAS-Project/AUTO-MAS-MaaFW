@@ -13,11 +13,6 @@ import uuid
 from pathlib import Path
 from typing import Callable
 
-from packaging.version import InvalidVersion, Version
-
-from maafw_interface.interface.agent_command import MaaFWAgentCommandPlan
-from maafw_interface.interface.agent_entry import describe_uv_agent, is_uv_launcher
-from maafw_interface.log_redact import DETAIL_LOG_PREFIX, mask_home_path
 from maafw_native.layout import EMBEDDED_COPIES_DIR_PARTS
 from maafw_native.offline_dependencies import describe_self_install_materials
 from maafw_native.requirement import resolve_project_maafw_requirement
@@ -25,7 +20,12 @@ from maafw_native.requirements_file import (
     RequirementsFileError,
     read_requirements_file,
 )
-from ..path_key import strip_extended_prefix
+from packaging.version import InvalidVersion, Version
+
+from ...interface.agent_command import MaaFWAgentCommandPlan
+from ...interface.agent_entry import describe_uv_agent, is_uv_launcher
+from ...log_redact import DETAIL_LOG_PREFIX, mask_home_path
+from ...path_key import strip_extended_prefix
 from ..runtime_pool import runtime_managed_uv_executable
 from ..runtime_pool._shared import (
     mask_url_credentials,

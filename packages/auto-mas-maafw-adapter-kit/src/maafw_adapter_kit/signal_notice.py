@@ -28,11 +28,11 @@ from maafw_interface.runner.models import (
 from ._logging import get_logger
 
 if TYPE_CHECKING:
-    from app.models.notification import NotificationImage, NotifyPayload
     from auto_mas_core.host.models_notification_channel import (
         DispatchResult,
         NotifyTarget,
     )
+    from auto_mas_core.notify import NotificationImage, NotifyPayload
 
 logger = get_logger("MaaFW 信号通知")
 
@@ -153,7 +153,6 @@ def signal_global_targets() -> list[NotifyTarget]:
     """
     from auto_mas_core.notify import Notify
 
-
     return Notify.failure_targets()
 
 
@@ -166,7 +165,6 @@ def build_signal_payload(
 ) -> NotifyPayload:
     """``users`` 给了就只列这些账号（个人渠道只写本人），否则列记录里的全部。"""
     from auto_mas_core.notify import NotifyPayload, image_reference
-
 
     game = record.project_name
     where = " ".join(part for part in (game, record.resource_label) if part)
@@ -212,7 +210,6 @@ async def push_signal_notices(
     """
     from auto_mas_core.host.core_notify_task_content import prepare_screenshot_images
     from auto_mas_core.notify import Notify
-
 
     results: list[DispatchResult] = []
     for record in tracker.records():

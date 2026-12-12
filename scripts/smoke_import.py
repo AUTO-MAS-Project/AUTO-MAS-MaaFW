@@ -4,8 +4,8 @@
 
     python -I scripts/smoke_import.py maafw_interface maafw_native maafw_agent_env.core maafw_runner.core
 
-只给不碰宿主的部分：两块库，以及 worker 子进程也要导入的 ``maafw_agent_env.core``、
-``maafw_runner.core``。插件类和 ``host`` 下的模块在导入期就要 SDK，而 SDK 自己要宿主，
+只给不碰宿主的部分：两块库、旧版 worker 兼容入口 ``maafw_agent_env.core``、
+``maafw_runner.core`` 和专项共用库。插件类和 ``host`` 下的模块在导入期就要 SDK，而 SDK 自己要宿主，
 离开宿主导入不了，不在这里查。
 
 用 ``-I`` 跑，免得把仓库根或当前目录里的源码当成已安装的包。
@@ -26,7 +26,9 @@ def _walk(root: str) -> list[str]:
     names = [root]
     path = getattr(module, "__path__", None)
     if path is not None:
-        names.extend(info.name for info in pkgutil.walk_packages(path, prefix=root + "."))
+        names.extend(
+            info.name for info in pkgutil.walk_packages(path, prefix=root + ".")
+        )
     return names
 
 

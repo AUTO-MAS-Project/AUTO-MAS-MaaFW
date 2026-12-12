@@ -188,10 +188,15 @@ async def test_range_fallback_tries_measured_mirror_first(
     ]
     reader = SimpleNamespace(received=650_000, network_seconds=9.0, requests=6)
     closed = []
+    loop = asyncio.get_running_loop()
+    fetching = asyncio.Event()
 
     async def probe(alternates, *, package_size, proxy):
         assert alternates == mirrors
         assert package_size == 189_700_000
+        # 此用例验证已打开的增量包会关闭。测速必须在开始取文件后才返回，
+        # 否则首次 observe 就可能决定回退，此时还没有可关闭的增量包。
+        await fetching.wait()
         return alternates[1], 40.0
 
     def open_range(*args, speed_guard, **kwargs):
@@ -210,6 +215,7 @@ async def test_range_fallback_tries_measured_mirror_first(
         )
 
     def fetch_range(delta, *args, **kwargs):
+        loop.call_soon_threadsafe(fetching.set)
         delta.speed_guard._probe.result(timeout=3)
         try:
             delta.speed_guard.observe(reader)

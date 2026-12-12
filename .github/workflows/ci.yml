@@ -16,6 +16,8 @@ jobs:
   build:
     name: 六个包全部构建并校验
     runs-on: ubuntu-latest
+    outputs:
+      wheel_artifact_id: ${{ steps.distributions.outputs.artifact-id }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
@@ -53,9 +55,10 @@ jobs:
           "$GITHUB_WORKSPACE/.smoke/bin/python" -I "$GITHUB_WORKSPACE/scripts/smoke_import.py" \
             maafw_interface maafw_native maafw_agent_env.core maafw_runner.core maafw_adapter_kit
       # 两块库的单元测试要用真实的 MaaFramework 项目当夹具，CI 上没有，只在本地跑。
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - id: distributions
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: python-distributions
+          name: python-distributions-${{ github.run_attempt }}
           path: dist/*
           if-no-files-found: error
           retention-days: 7
@@ -66,10 +69,9 @@ jobs:
     if: github.event_name == 'pull_request'
     permissions:
       contents: read
-    uses: AUTO-MAS-Project/AUTO-MAS/.github/workflows/plugin-compliance-wheel-reusable.yml@793dc74b70c6f4cbe1f48af8c90f7b6086169100
+      actions: read
+    uses: ./.github/workflows/check-wheels.yml
     with:
-      wheel_artifact_name: python-distributions
-      # 固定到已验证的开发规则快照；发行门禁继续独立。
-      host_sha: 1892e6cc0e6c11607f0517e7bec0b655a830b26b
+      wheel_artifact_id: ${{ needs.build.outputs.wheel_artifact_id }}
+      expected_wheels: 6
       enforcement: shadow
-      release_mode: false

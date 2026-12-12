@@ -21,7 +21,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from maafw_agent_env.core.path_key import resolved_path_str
+from ...path_key import resolved_path_str
 
 
 class MaaFWRuntimePoolError(RuntimeError):

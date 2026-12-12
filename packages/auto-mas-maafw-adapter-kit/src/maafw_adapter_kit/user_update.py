@@ -26,18 +26,12 @@ if TYPE_CHECKING:
     from auto_mas_core.host.config import ConfigEntry
 
 
-async def prepare_user_update(
-    script: ConfigEntry, user: ConfigEntry, *, data: dict[str, Any]
-) -> None:
-    """原地准备快照补丁；配置的 stage/commit 留在调用 Task。"""
-    task_data = data.get("Task")
-    if not isinstance(task_data, dict) or "TaskSnapshot" not in task_data:
-        return
-
+async def prepare_user_update(script: ConfigEntry, *, snapshot: Any) -> Any:
+    """整理并加密传入的任务快照，配置提交由账号 update 完成。"""
     # 双写全局选项，再加密任务和全局表里的密码。
-    task_data["TaskSnapshot"] = await asyncio.to_thread(
+    return await asyncio.to_thread(
         prepare_user_task_snapshot,
         script_id=str(script.uid),
         script_config=script,
-        snapshot=task_data["TaskSnapshot"],
+        snapshot=snapshot,
     )

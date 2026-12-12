@@ -17,10 +17,6 @@ from contextvars import ContextVar
 from pathlib import Path
 from typing import Any
 
-from packaging.requirements import InvalidRequirement, Requirement
-from packaging.specifiers import InvalidSpecifier, SpecifierSet
-from packaging.version import InvalidVersion, Version
-
 from maafw_native.architecture import (
     architecture_from_build_platform,
     runtime_identity_architecture,
@@ -32,6 +28,10 @@ from maafw_native.subprocess_env import (
 from maafw_native.subprocess_env import (
     resolve_package_index_candidates as resolve_package_index_candidates,
 )
+from packaging.requirements import InvalidRequirement, Requirement
+from packaging.specifiers import InvalidSpecifier, SpecifierSet
+from packaging.version import InvalidVersion, Version
+
 from ._shared import mask_url_credentials, output_tail
 from .host_environment import strip_host_python_environment
 from .identity import (

@@ -1,7 +1,7 @@
 """agent 环境的 22 个服务操作（``maafw.agent_env.v1.<操作>``），混进插件类。
 
 契约见 MFW 服务化实施方案 §3.1（细节照同目录 ``契约-maafw_agent_env.md``）。这里只是包装：
-借环境、准备环境、预检、回收、缓存都转调本包原有的函数，那些函数原样保留，旧调用方照旧能直接导入。
+借还环境、准备环境和预检复用共享运行库，回收和缓存由插件维护。
 
 - 请求先经 ``contract.py`` 校验；多出来的键只按键名记 debug，不记值，请求本身一律不进日志
   （里面有代理凭据）。
@@ -93,7 +93,7 @@ def _ignore_stop_reason(_reason: str | None) -> None:
 
 
 def _worker_paths() -> list[str]:
-    """worker 要导入本包时的导入路径：本包所在的父目录（按自己的 ``__file__`` 算）。"""
+    """为仍通过本包取得 v1 入口的旧版 worker 提供导入路径。"""
 
     import maafw_agent_env
 
@@ -215,7 +215,9 @@ class AgentEnvServices:
         }
 
     def _return_lease_later(self, fields: Mapping[str, Any]) -> None:
-        from ..core.agent_env.runtime_lease import return_runtime_environment
+        from maafw_interface.agent_runtime.agent_env.runtime_lease import (
+            return_runtime_environment,
+        )
 
         self._spawn_cleanup(asyncio.to_thread(return_runtime_environment, **fields))
 
@@ -266,7 +268,8 @@ class AgentEnvServices:
         _, failure = self._parse("version", request)
         if failure is not None:
             return failure
-        from ..core.worker_api import WORKER_API_VERSIONS
+        from maafw_interface.agent_runtime import WORKER_API_VERSIONS
+
         from ..plugin import DISTRIBUTION, VERSION
 
         return {
@@ -281,7 +284,7 @@ class AgentEnvServices:
         if failure is not None:
             return failure
         # 构造运行池服务要拿进程级的池锁，放工作线程；导入在事件循环上做完。
-        import maafw_agent_env.core.runtime_pool  # noqa: F401
+        import maafw_interface.agent_runtime.runtime_pool  # noqa: F401
 
         from .runtime_route import resolve_runtime_pool_route
 
@@ -296,9 +299,9 @@ class AgentEnvServices:
         if failure is not None:
             return failure
         # describe_unusable_runtime 在函数体里导入运行池：先在事件循环上导入好。
-        import maafw_agent_env.core.agent_env.runtime_lease  # noqa: F401
-        import maafw_agent_env.core.runtime_pool  # noqa: F401
-        import maafw_agent_env.core.runtime_pool.binding  # noqa: F401
+        import maafw_interface.agent_runtime.agent_env.runtime_lease  # noqa: F401
+        import maafw_interface.agent_runtime.runtime_pool  # noqa: F401
+        import maafw_interface.agent_runtime.runtime_pool.binding  # noqa: F401
 
         from .runtime_check import describe_unusable_runtime
 
@@ -327,7 +330,10 @@ class AgentEnvServices:
         parsed, failure = self._parse("env_lookup", request)
         if failure is not None:
             return failure
-        from ..core.agent_env.project_env import project_environment_fingerprint
+        from maafw_interface.agent_runtime.agent_env.project_env import (
+            project_environment_fingerprint,
+        )
+
         from .env_cache import has_prepared_environment, load_prepared_environment
 
         project_path = Path(parsed.project_path)
@@ -364,7 +370,9 @@ class AgentEnvServices:
         parsed, failure = self._parse("borrow_return", request)
         if failure is not None:
             return failure
-        from ..core.agent_env.runtime_lease import return_runtime_environment
+        from maafw_interface.agent_runtime.agent_env.runtime_lease import (
+            return_runtime_environment,
+        )
 
         fields = {
             "runtime_pool_root": parsed.runtime_pool_root,
@@ -437,16 +445,18 @@ class AgentEnvServices:
     async def _borrow_job(
         self, job: ServiceJob, request: Any, agents: list[Any], scope: Any
     ) -> dict[str, Any]:
-        from ..core.agent_env.runtime_lease import (
+        from maafw_interface.agent_runtime import WORKER_API_VERSIONS
+        from maafw_interface.agent_runtime.agent_env.runtime_lease import (
             borrow_runtime_environment,
             return_runtime_lease,
         )
-        from ..core.runtime_pool.host_environment import subprocess_proxy_scope
-        from ..core.runtime_pool.installer import (
+        from maafw_interface.agent_runtime.runtime_pool.host_environment import (
+            subprocess_proxy_scope,
+        )
+        from maafw_interface.agent_runtime.runtime_pool.installer import (
             MaaFWRuntimeInstallCancelled,
             install_process_factory_scope,
         )
-        from ..core.worker_api import WORKER_API_VERSIONS
 
         job.on_stop(_ignore_stop_reason)
         send_log = self._emit_log(job)
@@ -564,17 +574,22 @@ class AgentEnvServices:
     async def _prepare_job(
         self, job: ServiceJob, request: Any, scope: Any
     ) -> dict[str, Any]:
+        # 导入检查（_warn_agent_imports）在工作线程里跑，它在函数体里导入的模块先在这里导入好。
+        import maafw_interface.agent_runtime.agent_env.import_check  # noqa: F401
+        import maafw_interface.agent_runtime.runtime_pool  # noqa: F401
         import maafw_interface.interface.agent_command  # noqa: F401
+        from maafw_interface.agent_runtime.agent_env.project_env import (
+            prepare_project_environment,
+        )
+        from maafw_interface.agent_runtime.runtime_pool.host_environment import (
+            subprocess_proxy_scope,
+        )
+        from maafw_interface.agent_runtime.runtime_pool.installer import (
+            install_process_factory_scope,
+        )
         from maafw_interface.interface import load_interface_model_cached
         from maafw_interface.interface.loader import MaaFWInterfaceLoadError
 
-        # 导入检查（_warn_agent_imports）在工作线程里跑，它在函数体里导入的模块先在这里导入好。
-        import maafw_agent_env.core.agent_env.import_check  # noqa: F401
-        import maafw_agent_env.core.runtime_pool  # noqa: F401
-
-        from ..core.agent_env.project_env import prepare_project_environment
-        from ..core.runtime_pool.host_environment import subprocess_proxy_scope
-        from ..core.runtime_pool.installer import install_process_factory_scope
         from .env_cache import store_prepared_environment
         from .runtime_route import resolve_runtime_pool_route
 
@@ -687,17 +702,20 @@ class AgentEnvServices:
     async def _trial_job(
         self, job: ServiceJob, request: Any, scope: Any
     ) -> dict[str, Any]:
-        from maafw_interface.interface import load_interface_model_cached
-
-        import maafw_agent_env.core.agent_env  # noqa: F401  check_staging_agent_imports 在函数体里导入它
-        import maafw_agent_env.core.runtime_pool  # noqa: F401
-
-        from ..core.agent_env.project_env import (
+        import maafw_interface.agent_runtime.agent_env  # noqa: F401  check_staging_agent_imports 在函数体里导入它
+        import maafw_interface.agent_runtime.runtime_pool  # noqa: F401
+        from maafw_interface.agent_runtime.agent_env.project_env import (
             prepare_project_environment,
             project_environment_fingerprint,
         )
-        from ..core.runtime_pool.host_environment import subprocess_proxy_scope
-        from ..core.runtime_pool.installer import install_process_factory_scope
+        from maafw_interface.agent_runtime.runtime_pool.host_environment import (
+            subprocess_proxy_scope,
+        )
+        from maafw_interface.agent_runtime.runtime_pool.installer import (
+            install_process_factory_scope,
+        )
+        from maafw_interface.interface import load_interface_model_cached
+
         from .env_cache import load_prepared_environment
         from .env_trial import (
             MaaFWAgentImportMissingError,
@@ -916,12 +934,11 @@ def _warn_agent_imports(
     """
 
     try:
-        from maafw_interface.interface.agent_command import MaaFWAgentCommandPlan
-
-        from ..core.agent_env.import_check import (
+        from maafw_interface.agent_runtime.agent_env.import_check import (
             check_agent_plan_imports,
             log_agent_import_reports,
         )
+        from maafw_interface.interface.agent_command import MaaFWAgentCommandPlan
 
         agents = result.get("agents") or {}
         plans = [

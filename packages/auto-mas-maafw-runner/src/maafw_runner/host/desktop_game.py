@@ -48,8 +48,10 @@ from .device_config import (
 from .plan_run import MaaFWPlanRunLog, MaaFWPlanRunPoint, MaaFWPlanRunSink
 
 if TYPE_CHECKING:
-    from app.utils.common.game_resolution import UnityGameResolutionOverride
     from auto_mas_core.host.task_run_flow import PointState, RunStage
+    from auto_mas_core.host.utils_common_game_resolution import (
+        UnityGameResolutionOverride,
+    )
 
 # 与任务类同一个名字：后端日志里这段流程的行照旧记在「MaaFW 插件自动代理」下
 logger = get_logger("MaaFW 插件自动代理")
@@ -327,7 +329,6 @@ class MaaFWDesktopGame:
         """
         from auto_mas_core.utils import ProcessInfo
 
-
         url = spec.url
         timeout = max(int(spec.wait_seconds or 0), _URL_LAUNCH_MIN_TIMEOUT_SECONDS)
         logger.info(f"通过链接启动游戏: {url} - {game_path}")
@@ -395,8 +396,9 @@ class MaaFWDesktopGame:
         失败不阻断启动：这只是帮用户过脚本侧的分辨率闸门，改不成就按当前分辨率
         启动，闸门该报什么由脚本自己报，比在这里把整轮打掉更贴题。
         """
-        from app.utils.common.game_resolution import UnityGameResolutionOverride
-
+        from auto_mas_core.host.utils_common_game_resolution import (
+            UnityGameResolutionOverride,
+        )
 
         target = spec.unity_resolution
         if target is None:
@@ -804,7 +806,7 @@ async def _open_launch_url(url: str) -> None:
         await open_in_desktop(desktop, url)
         return
 
-    from app.utils import process_platform
+    from auto_mas_core.utils import process_platform
 
     await process_platform.platform_process.open_protocol(url)
 
@@ -902,7 +904,6 @@ def _end_processes(
         managed_process,
         terminate_process,
     )
-
 
     started: dict[psutil.Process, _ProcessSnapshot] = {}
     failed: list[_ProcessSnapshot] = []

@@ -44,9 +44,6 @@ from datetime import datetime
 from pathlib import Path, PurePosixPath
 from typing import Any
 
-from packaging.specifiers import SpecifierSet
-from packaging.version import InvalidVersion, Version
-
 from maafw_native.architecture import (
     MaaFWUnsupportedArchitectureError,
     supported_architecture_target,
@@ -57,7 +54,10 @@ from maafw_native.versions import (
     normalize_version,
     parse_maafw_requirement,
 )
-from ..path_key import resolved_path_str
+from packaging.specifiers import SpecifierSet
+from packaging.version import InvalidVersion, Version
+
+from ...path_key import resolved_path_str
 from ._shared import (
     MaaFWRuntimePoolError,
     assert_existing_chain_has_no_reparse,

@@ -22,13 +22,6 @@ from typing import (
     Optional,
 )
 
-from fastapi import APIRouter, Body, HTTPException, Query
-from fastapi.responses import FileResponse
-from pydantic import (
-    BaseModel,
-    Field,
-)
-
 from auto_mas_core.host.models_schema import (
     MaaFWAgentEnvPrepareData,
     MaaFWEmbeddedSourceItem,
@@ -40,12 +33,19 @@ from auto_mas_core.host.models_schema import (
     MaaFWProjectUpdateJobData,
     OutBase,
 )
+from auto_mas_core.host.utils import get_logger
+from fastapi import APIRouter, Body, HTTPException, Query
+from fastapi.responses import FileResponse
+from pydantic import (
+    BaseModel,
+    Field,
+)
+
 from maafw_project_update.api import agent_env as maafw_agent_env_api
 from maafw_project_update.api import embedded as maafw_embedded_api
 from maafw_project_update.api import interface as maafw_interface_api
 from maafw_project_update.api import update as maafw_update_api
 from maafw_project_update.api import update_job as maafw_update_job_api
-from auto_mas_core.host.utils import get_logger
 
 
 class MaaFWInterfacePreviewIn(BaseModel):
@@ -188,6 +188,7 @@ logger = get_logger("托管管理 API")
 
 @router.post(
     "/maafw/embedded/status",
+    operation_id="get_maafw_embedded_status_api_scripts_maafw_embedded_status_post",
     tags=["MaaFW"],
     summary="查看 MFW 脚本的内嵌副本状态",
     response_model=MaaFWEmbeddedStatusOut,
@@ -203,6 +204,7 @@ async def get_maafw_embedded_status(
 
 @router.post(
     "/maafw/embedded/reimport",
+    operation_id="reimport_maafw_embedded_api_scripts_maafw_embedded_reimport_post",
     tags=["MaaFW"],
     summary="按来源目录导入（或重新导入）副本",
     response_model=MaaFWEmbeddedStatusOut,
@@ -225,6 +227,7 @@ async def reimport_maafw_embedded(
 
 @router.post(
     "/maafw/embedded/sync",
+    operation_id="sync_maafw_embedded_api_scripts_maafw_embedded_sync_post",
     tags=["MaaFW"],
     summary="立即从来源目录同步（跟随来源目录 / 源码形态）",
     response_model=MaaFWEmbeddedStatusOut,
@@ -245,6 +248,7 @@ async def sync_maafw_embedded(
 
 @router.post(
     "/maafw/embedded/sources",
+    operation_id="list_maafw_embedded_sources_api_scripts_maafw_embedded_sources_post",
     tags=["MaaFW"],
     summary="列出可作为克隆来源的其它 MFW 脚本",
     response_model=MaaFWEmbeddedSourcesOut,
@@ -264,6 +268,7 @@ async def list_maafw_embedded_sources(
 
 @router.post(
     "/maafw/embedded/clone",
+    operation_id="clone_maafw_embedded_api_scripts_maafw_embedded_clone_post",
     tags=["MaaFW"],
     summary="从另一个 MFW 脚本的副本克隆，同一项目再建一个脚本",
     response_model=MaaFWEmbeddedStatusOut,
@@ -289,6 +294,7 @@ async def clone_maafw_embedded(
 
 @router.post(
     "/maafw/game-package",
+    operation_id="resolve_maafw_game_package_api_scripts_maafw_game_package_post",
     tags=["MaaFW"],
     summary="按所选 resource 推断 MFW 项目的安卓游戏包名",
     response_model=MaaFWGamePackageOut,
@@ -312,6 +318,7 @@ async def resolve_maafw_game_package(
 
 @router.post(
     "/maafw/preview",
+    operation_id="preview_maafw_interface_api_scripts_maafw_preview_post",
     tags=["MaaFW"],
     summary="预览 MFW interface",
     response_model=MaaFWInterfacePreviewOut,
@@ -331,6 +338,7 @@ async def preview_maafw_interface(
 
 @router.post(
     "/maafw/update",
+    operation_id="update_maafw_project_api_scripts_maafw_update_post",
     tags=["MaaFW"],
     summary="检查或执行 MFW 项目更新",
     response_model=MaaFWProjectUpdateOut,
@@ -355,6 +363,7 @@ async def update_maafw_project(
 
 @router.post(
     "/maafw/update/job",
+    operation_id="get_maafw_project_update_job_api_scripts_maafw_update_job_post",
     tags=["MaaFW"],
     summary="查询 MFW 项目手动更新的过程与结果",
     response_model=MaaFWProjectUpdateJobOut,
@@ -363,10 +372,10 @@ async def update_maafw_project(
 async def get_maafw_project_update_job(
     payload: MaaFWProjectUpdateJobIn = Body(...),
 ) -> MaaFWProjectUpdateJobOut:
-    """脚本当前或最近一次手动更新（``apply``）的状态、已推送的进度事件与结果。
+    """脚本当前或最近一次手动更新（``apply``）的状态、已记录的进度事件与结果。
 
     页面刷新或重新打开后用它接回：先取快照重放进度，再带 ``wait=true`` 等结果。
-    只保留在后端进程内，下一次手动更新开始或后端重启后不再有上一次的记录。
+    只保留在后端进程内，下一次手动更新开始或插件停用后不再有上一次的记录。
     """
 
     reply = await maafw_update_job_api.project_update_job(
@@ -377,6 +386,7 @@ async def get_maafw_project_update_job(
 
 @router.post(
     "/maafw/mirror-cdk",
+    operation_id="query_maafw_mirror_cdk_api_scripts_maafw_mirror_cdk_post",
     tags=["MaaFW"],
     summary="查询 MFW 项目的 Mirror 酱 CDK 状态",
     response_model=MaaFWMirrorCdkOut,
@@ -397,6 +407,7 @@ async def query_maafw_mirror_cdk(
 
 @router.post(
     "/maafw/agent-env/prepare",
+    operation_id="prepare_maafw_agent_env_api_scripts_maafw_agent_env_prepare_post",
     tags=["MaaFW"],
     summary="预备 MFW 运行环境",
     response_model=MaaFWAgentEnvPrepareOut,
@@ -424,6 +435,7 @@ async def prepare_maafw_agent_env(
 
 @router.get(
     "/maafw/asset",
+    operation_id="get_maafw_asset_api_scripts_maafw_asset_get",
     tags=["MaaFW"],
     summary="读取 MFW 项目内的图片资源",
     response_class=FileResponse,
@@ -452,6 +464,7 @@ async def get_maafw_asset(
 
 @router.get(
     "/maafw/icon",
+    operation_id="get_maafw_script_icon_api_scripts_maafw_icon_get",
     tags=["MaaFW"],
     summary="读取 MFW 脚本的项目图标",
     response_class=FileResponse,
@@ -476,8 +489,6 @@ async def get_maafw_script_icon(
     return FileResponse(file_path, headers={"Cache-Control": "no-cache"})
 
 
-# 插件按绝对路径挂路由（宿主 ``app/plugin/http.py`` 原样复制路由）：照宿主
-# ``app/api/scripts/__init__.py`` 的写法套一层 ``/api/scripts`` 前缀与「脚本管理」标签，
-# 路径、标签与 operation id 与内置时一致。
-api_router = APIRouter(prefix="/api/scripts", tags=["脚本管理"])
+# 接口移入插件命名空间，保留原有 MCP 工具名和生成客户端的 operation ID。
+api_router = APIRouter(prefix="/api/plugin/maafw_project_update", tags=["脚本管理"])
 api_router.include_router(router)
