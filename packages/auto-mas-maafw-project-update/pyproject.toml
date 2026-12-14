@@ -13,7 +13,7 @@ license-files = ["LICENSE"]
 authors = [{ name = "AUTO-MAS Team" }]
 keywords = ["auto-mas-plugin", "auto-mas-id:maafw_project_update"]
 dependencies = [
-    "auto-mas-core==5.10.0b2.dev2",
+    "auto-mas-core==5.10.0b2.dev3",
     "auto-mas-maafw-interface>=0.3.2,<0.4",
     "auto-mas-maafw-native>=0.3.1,<0.4",
     "auto-mas-maafw-agent-env>=0.4.0,<0.5",

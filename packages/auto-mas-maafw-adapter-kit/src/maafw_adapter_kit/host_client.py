@@ -117,30 +117,21 @@ async def script_adb_env(emulator: Any, device_uid: str) -> dict[str, str]:
 
 
 async def workstation_lock_reason(
-    controller_type: str | None, desktop: Any
+    controller_type: str | None, desktop: Any = None
 ) -> str | None:
     """要用交互式桌面的控制器此刻锁屏的原因；不用桌面、没锁、查不出来都返回 None。
 
-    查不出来不拦：这一步是给出明确原因的改善项，不该把本来能跑的任务打掉。``desktop`` 是
-    桌面分身目标（``desktop_process_target.get()``），有就到分身里查。
+    查不出来不拦：这一步是给出明确原因的改善项，不该把本来能跑的任务打掉。
+    L3/L4 已在目标执行会话内本地运行，直接检查当前会话桌面即可。
     """
     from auto_mas_core.utils import IS_WINDOWS
     from auto_mas_core.utils import display as _utils_display
 
+    del desktop
     if not IS_WINDOWS or controller_type not in DESKTOP_CONTROLLER_TYPES:
         return None
     try:
-        if desktop is None:
-            reason = await asyncio.to_thread(_utils_display.input_desktop_unavailable)
-        else:
-            from auto_mas_core.host.utils_windows_desktop_session_process_runner import (
-                run_desktop_action,
-            )
-
-            _, output, _ = await run_desktop_action(
-                desktop, "input_desktop_unavailable", {}
-            )
-            reason = output.decode("utf-8") if output else None
+        reason = await asyncio.to_thread(_utils_display.input_desktop_unavailable)
     except Exception as error:
         logger.opt(exception=True).warning(f"检查锁屏状态失败，照常运行：{error}")
         return None

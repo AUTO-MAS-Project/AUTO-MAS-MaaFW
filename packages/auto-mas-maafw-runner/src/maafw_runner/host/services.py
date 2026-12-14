@@ -10,7 +10,7 @@
   它们的事件交给本账号当前在跑的那个作业；``account_close`` 总是成功，账号下还有作业时延后到最后一个
   作业结束再丢（§2.3、§11 R4）。同一账号同一族作业同时只能有一个（``account_busy``）。
 - 长操作用解析库 ``service_calls.HandleTable``：作业任务在 ``*_start`` 这次调用里
-  ``asyncio.create_task`` 建，读得到调用方的 ``current_process_scope`` 和 ``desktop_process_target``。
+  ``asyncio.create_task`` 建，读得到调用方的 ``current_process_scope``。
   设备由调用方以显式参数借用；不能用 ``background_tasks.spawn``（它换成脱离作用域的上下文）。
 - ``_stop``（``desktop_launch``、``pretask``、``plan`` 三族）取消作业任务，走原来调用方被取消时的
   同一条 ``CancelledError`` 路径；另外三族的清理不许中途放弃，不登记 ``_stop``，退出时的「置停止」也不取消它们。
@@ -323,14 +323,6 @@ class RunnerServices:
 
         return current_process_scope.get()
 
-    @staticmethod
-    def _desktop_target() -> Any:
-        from auto_mas_core.host.utils_common_process_session import (
-            desktop_process_target,
-        )
-
-        return desktop_process_target.get()
-
     # ------------------------------------------------------------------
     # 普通操作
     # ------------------------------------------------------------------
@@ -627,13 +619,12 @@ class RunnerServices:
         )
         name = parsed.controller_name or (controller.name if controller else None)
         interface = _interface_shim(controller, name, loaded)
-        desktop = self._desktop_target()
 
         async def body(job: ServiceJob) -> dict[str, Any]:
             account.desktop_job = job
             try:
                 await account.desktop.ensure_started(
-                    spec, interface=interface, controller_name=name, desktop=desktop
+                    spec, interface=interface, controller_name=name
                 )
             except asyncio.CancelledError:
                 return self._failure(
@@ -682,7 +673,6 @@ class RunnerServices:
         )
         name = parsed.controller_name or (controller.name if controller else None)
         interface = _interface_shim(controller, name, loaded)
-        desktop = self._desktop_target()
 
         async def body(job: ServiceJob) -> dict[str, Any]:
             account.desktop_job = job
@@ -697,7 +687,6 @@ class RunnerServices:
                         controller_name=name,
                         controller_type=parsed.controller_type,
                         failed=parsed.failed,
-                        desktop=desktop,
                     )
             except _ClientPathUnreadable as exc:
                 return self._failure(
@@ -757,7 +746,6 @@ class RunnerServices:
             plan_env=dict(parsed.plan_env),
             extra_env=dict(parsed.extra_env),
             secrets=list(parsed.secrets),
-            desktop=self._desktop_target(),
         )
 
         async def body(job: ServiceJob) -> dict[str, Any]:
@@ -947,7 +935,6 @@ class RunnerServices:
             proxy_url=parsed.proxy_url,
             agent_plans=agent_plans,
             extra_env=dict(parsed.extra_env),
-            desktop=self._desktop_target(),
             avd_emulator=avd_emulator,
         )
         services = getattr(self, "services", None)
