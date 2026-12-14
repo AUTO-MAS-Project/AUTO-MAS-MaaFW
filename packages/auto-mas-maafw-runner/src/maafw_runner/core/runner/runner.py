@@ -1139,6 +1139,7 @@ class MaaFWRunner:
         self._completed_tasks: list[str] = []
         # 完成的任务里被项目 pipeline 的 StopTask 中途停下的（随结果回传 projectStoppedTasks）。
         self._project_stopped_tasks: list[str] = []
+        self._project_stop_nodes: dict[int, str] = {}
         # 投递中的任务执行过 StopTask 动作时记下那个节点名（回调线程写、主线程在任务回来后取），
         # 持 _signal_lock；每个任务投递前清掉。
         self._project_stop_node: str | None = None
@@ -1336,6 +1337,7 @@ class MaaFWRunner:
         self._failure_screenshots = []
         self._completed_tasks = []
         self._project_stopped_tasks = []
+        self._project_stop_nodes = {}
         self._current_task_name = None
         with self._signal_lock:
             self._signal_hit = None
@@ -1365,6 +1367,7 @@ class MaaFWRunner:
                     resourceName=self.plan.resourceName,
                     completedTasks=completed_tasks,
                     projectStoppedTasks=list(self._project_stopped_tasks),
+                    projectStopNodes=dict(self._project_stop_nodes),
                     failedTask=self._signal_task,
                     errorMessage=SIGNAL_MESSAGES[signal],
                     failureScreenshots=self.failure_screenshots,
@@ -1393,6 +1396,7 @@ class MaaFWRunner:
                     resourceName=self.plan.resourceName,
                     completedTasks=completed_tasks,
                     projectStoppedTasks=list(self._project_stopped_tasks),
+                    projectStopNodes=dict(self._project_stop_nodes),
                     failedTask=first_failed_task,
                     errorMessage=error_message,
                     userMessage=self._build_failed_tasks_user_message(),
@@ -1405,6 +1409,7 @@ class MaaFWRunner:
                 resourceName=self.plan.resourceName,
                 completedTasks=completed_tasks,
                 projectStoppedTasks=list(self._project_stopped_tasks),
+                projectStopNodes=dict(self._project_stop_nodes),
             )
         except Exception as exc:
             self._close_task_record(exc)
@@ -1441,6 +1446,7 @@ class MaaFWRunner:
                 resourceName=self.plan.resourceName,
                 completedTasks=self._completed_task_names(),
                 projectStoppedTasks=list(self._project_stopped_tasks),
+                projectStopNodes=dict(self._project_stop_nodes),
                 failedTask=failed_task,
                 errorMessage=str(exc),
                 userMessage=user_message,
@@ -3914,7 +3920,9 @@ class MaaFWRunner:
             # 只是不能说成「任务完成」。
             project_stop_node = self._take_project_stop_node()
             if project_stop_node is not None:
+                stopped_index = len(completed_tasks) - 1
                 self._project_stopped_tasks.append(task.name)
+                self._project_stop_nodes[stopped_index] = project_stop_node
                 self._mark_task_outcome(OUTCOME_SUCCEEDED, CATEGORY_PROJECT_STOPPED)
                 self._log_detail(
                     f"{DETAIL_LOG_PREFIX}节点 {project_stop_node or '?'} 执行了 "

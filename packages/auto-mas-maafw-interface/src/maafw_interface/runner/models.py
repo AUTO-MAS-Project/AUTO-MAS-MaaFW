@@ -159,6 +159,10 @@ class MaaFWRunResult(BaseModel):
     # completedTasks 里被项目自己的 pipeline（StopTask 动作）中途停下的任务名：MaaFramework 报
     # 成功，照旧算完成、不触发重试，只是给人看时要标出来。旧 worker 不带这个键，等于都没有。
     projectStoppedTasks: list[str] = Field(default_factory=list)
+    # completedTasks 里被项目 StopTask 停下的项对应的触发节点名（键为 completedTasks 下标，
+    # 值为节点名；run_action_direct 等无节点名时为空串）。供适配器区分「按设计正常结束」
+    # 与「保护性拦停」，不靠匹配提示文案。旧 worker 不带该键时为空表。
+    projectStopNodes: dict[int, str] = Field(default_factory=dict)
     failedTask: str | None = None
     errorMessage: str | None = None
     # 给用户看的完整失败摘要；诊断与环境故障判定仍使用 errorMessage。
