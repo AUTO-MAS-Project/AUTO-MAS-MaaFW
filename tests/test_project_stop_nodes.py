@@ -1,4 +1,4 @@
-"""测试 MaaFWRunner 通过 projectStopNodes 透传 StopTask 触发节点（#2564）。"""
+"""回归测试：Context::run_action_direct(StopTask) 拦停不写入 completedTasks（#2564）。"""
 
 from __future__ import annotations
 
@@ -10,7 +10,6 @@ import pytest
 from maafw_interface.runner.models import (
     MaaFWResourceBundlePlan,
     MaaFWRunPlan,
-    MaaFWRunResult,
     MaaFWTaskRunPlan,
 )
 from maafw_runner.core.runner import runner as runner_module
@@ -61,10 +60,12 @@ class _FakeTasker:
         return _FakeJob(self._script.get(entry, []), self._sink)
 
 
-def test_runner_records_project_stop_nodes_for_design_and_guard_stops(
+def test_direct_stop_task_excluded_while_named_stop_node_preserved(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(runner_module.time, "sleep", lambda _seconds: None)
+    logs: list[str] = []
+    records: list[dict[str, Any]] = []
     plan = MaaFWRunPlan(
         path=str(tmp_path),
         projectName="M9A",
@@ -78,9 +79,10 @@ def test_runner_records_project_stop_nodes_for_design_and_guard_stops(
                 name="黄昏的音序", label="黄昏的音序", entry="SeriesOfDusks"
             ),
             MaaFWTaskRunPlan(name="常规作战", label="常规作战", entry="Combat"),
+            MaaFWTaskRunPlan(name="关闭游戏", label="关闭游戏", entry="Close1999"),
         ],
     )
-    runner = MaaFWRunner(plan, send_log=lambda _msg: None)
+    runner = MaaFWRunner(plan, send_log=logs.append, send_record=records.append)
     runner._initialized = True
     runner.tasker = _FakeTasker(
         runner,
@@ -95,16 +97,31 @@ def test_runner_records_project_stop_nodes_for_design_and_guard_stops(
                 action_id=102,
             ),
             "Combat": _action_notifications(
-                task_id=3, node="", action="StopTask", action_id=103
+                task_id=3,
+                node="action/StopTask/00000000-0000-0000-0000-000000000001",
+                action="StopTask",
+                action_id=103,
+            ),
+            "Close1999": _action_notifications(
+                task_id=4, node="ClickClose", action="Click", action_id=104
             ),
         },
     )  # type: ignore[assignment]
     result = runner.run(SimpleNamespace())  # type: ignore[arg-type]
 
     assert result.success is True
-    assert result.completedTasks == ["收取荒原", "黄昏的音序", "常规作战"]
-    assert result.projectStoppedTasks == ["黄昏的音序", "常规作战"]
-    assert result.projectStopNodes == {1: "ODR_CombatUnsupported", 2: ""}
+    assert result.completedTasks == ["收取荒原", "黄昏的音序", "关闭游戏"]
+    assert result.projectStoppedTasks == ["黄昏的音序"]
+    assert "任务已被项目停止: 黄昏的音序" in logs
+    assert "任务已被项目停止: 常规作战" in logs
+    assert "任务完成: 常规作战" not in logs
 
-    roundtrip = MaaFWRunResult.model_validate(result.model_dump(mode="json"))
-    assert roundtrip.projectStopNodes == {1: "ODR_CombatUnsupported", 2: ""}
+    ends = {item["name"]: item for item in records if item.get("kind") == "task_end"}
+    assert (ends["黄昏的音序"]["outcome"], ends["黄昏的音序"]["category"]) == (
+        "succeeded",
+        "project_stopped",
+    )
+    assert (ends["常规作战"]["outcome"], ends["常规作战"]["category"]) == (
+        "succeeded",
+        "project_stopped",
+    )
