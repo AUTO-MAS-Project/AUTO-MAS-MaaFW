@@ -1,5 +1,5 @@
 <!-- auto-mas:i18n
-{"display_name_i18n":{"zh_TW":"MFW 專案更新","zh_CN":"MFW 项目更新","en":"MFW Project Update","ja":"MFW プロジェクト更新"},"description_i18n":{"zh_TW":"匯入、更新與維護 MFW 專案副本。","zh_CN":"导入、更新与维护 MFW 项目副本。","en":"Import, update and maintain MFW project copies.","ja":"MFW プロジェクトのコピーをインポート・更新・保守します。"},"tags_i18n":{"zh_TW":["MaaFramework","服務外掛"],"zh_CN":["MaaFramework","服务插件"],"en":["MaaFramework","Service"],"ja":["MaaFramework","サービス"]}}
+{"display_name_i18n":{"de_DE":"MFW-Projektaktualisierung","sv_SE":"MFW-projektuppdatering","zh_TW":"MFW 專案更新","zh_CN":"MFW 项目更新","en":"MFW Project Update","ja":"MFW プロジェクト更新"},"description_i18n":{"de_DE":"Kopien von MFW-Projekten importieren, aktualisieren und pflegen.","sv_SE":"Importera, uppdatera och underhåll kopior av MFW-projekt.","zh_TW":"匯入、更新與維護 MFW 專案副本。","zh_CN":"导入、更新与维护 MFW 项目副本。","en":"Import, update and maintain MFW project copies.","ja":"MFW プロジェクトのコピーをインポート・更新・保守します。"},"tags_i18n":{"de_DE":["MaaFramework","Dienst"],"sv_SE":["MaaFramework","Tjänst"],"zh_TW":["MaaFramework","服務外掛"],"zh_CN":["MaaFramework","服务插件"],"en":["MaaFramework","Service"],"ja":["MaaFramework","サービス"]}}
 -->
 
 # AUTO-MAS MaaFW Project Update
