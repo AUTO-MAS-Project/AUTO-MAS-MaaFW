@@ -27,7 +27,6 @@ import re
 import subprocess
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
-from pathlib import Path
 from typing import Any
 
 import psutil
@@ -46,7 +45,6 @@ from maafw_native.subprocess_env import strip_host_python_environment
 from ._sdk import get_logger
 from .device_config import find_controller, match_windows_in_session, optional_int
 from .plan_run import (
-    WORKER_STREAM_LINE_LIMIT,
     MaaFWPlanRunLog,
     MaaFWPlanRunSink,
     clean_framework_output,
@@ -103,7 +101,6 @@ class MaaFWPretaskRunRequest:
     - ``plan_env``：计划的 ``PI_*`` 环境变量；``extra_env``：再盖在上面的进程环境（ModAVD 的 adb
       server 端口）。两者都盖在去掉宿主 Python 环境的进程环境上。
     - ``secrets``：输出里要打码的写法。
-    - ``desktop``：在桌面分身里跑时的目标（``desktop_process_target`` 的值），None 是普通子进程。
     """
 
     project_path: str
@@ -166,13 +163,11 @@ class MaaFWPretaskRunner:
         self._emit = emit
         # 正在跑的 pretask 进程（退出后清空）
         self._process: Any | None = None
-        self._process_desktop = False
         # 正在进行的清理（见 ``stop``）
         self._cleanup: asyncio.Task[None] | None = None
         # 即使清理入口先清空 _process，也要保留退出观察句柄；
         # 停止确认超时或 native 强杀失败时不能提前放开项目预约。
         self._stopping: Any | None = None
-        self._stopping_desktop = False
 
     def _log(self, message: str, *, warning: bool = False) -> None:
         self._emit(MaaFWPlanRunLog(message, warning))
@@ -187,7 +182,6 @@ class MaaFWPretaskRunner:
 
         cleanup = self._cleanup
         process = self._stopping
-        desktop = self._stopping_desktop
 
         async def confirm() -> bool:
             if cleanup is not None:
@@ -199,10 +193,7 @@ class MaaFWPretaskRunner:
             if process is not None:
                 # pretask 的 stdout 可能由游戏继承，不能用 process.wait()
                 # 等其管道 EOF；只检查真正的进程退出状态。
-                if desktop:
-                    await process.wait_exit()
-                else:
-                    await observe_process_exit(process)
+                await observe_process_exit(process)
             return True
 
         return confirm
@@ -210,8 +201,6 @@ class MaaFWPretaskRunner:
     async def run(self, request: MaaFWPretaskRunRequest) -> None:
         """按顺序跑完 ``request.pretasks``；失败、超时抛 ``MaaFWPretaskError``。"""
         from auto_mas_core.host.utils_common_process_runner import create_subprocess
-        from auto_mas_core.host.utils_common_process_scope import current_process_scope
-
 
         # 宿主的 VIRTUAL_ENV、PYTHON* 等不往下传，PATH 去掉宿主 venv 的脚本目录（Runtime 经
         # uv run 起后端时它排最前）：pretask 脚本里再起 python 不该落到 MAS 自己的环境上
@@ -234,7 +223,6 @@ class MaaFWPretaskRunner:
         pretasks_started_at = loop.time()
         deadline = pretasks_started_at + float(limit_minutes) * 60
         secret_variants = request.secrets
-        desktop = request.desktop
         for pretask in request.pretasks:
             display_name = pretask_display_name(pretask)
             if loop.time() >= deadline:
@@ -251,37 +239,16 @@ class MaaFWPretaskRunner:
                 )
             self._log(f"开始应用运行前设置: {display_name}")
             started_at = loop.time()
-            if desktop is not None:
-                from auto_mas_core.host.utils_windows_desktop_session_process_runner import (
-                    launch_desktop_process,
-                )
-
-                scope = current_process_scope.get()
-                if scope is not None:
-                    scope.ensure_can_start()
-                process = await launch_desktop_process(
-                    desktop,
-                    argv=[str(pretask.executable), *pretask.args],
-                    cwd=Path(request.project_path),
-                    env=env,
-                    merge=True,
-                    retain=scope is not None,
-                    stream_limit=WORKER_STREAM_LINE_LIMIT,
-                )
-                if scope is not None:
-                    scope.retain_desktop_process(process.stop)
-            else:
-                process = await create_subprocess(
-                    pretask.executable,
-                    *pretask.args,
-                    cwd=request.project_path,
-                    env=env,
-                    stdout=asyncio.subprocess.PIPE,
-                    stderr=asyncio.subprocess.STDOUT,
-                    creationflags=creationflags,
-                )
+            process = await create_subprocess(
+                pretask.executable,
+                *pretask.args,
+                cwd=request.project_path,
+                env=env,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.STDOUT,
+                creationflags=creationflags,
+            )
             self._process = process
-            self._process_desktop = desktop is not None
             # 输出按行实时进运行日志（以前 communicate() 要等进程结束才一次性写出）；末尾
             # 若干行另留一份，失败时从里面摘原因。
             tail: list[str] = []
@@ -380,15 +347,11 @@ class MaaFWPretaskRunner:
         cleanup = self._cleanup
         if cleanup is None or cleanup.done():
             process = self._process
-            desktop = self._process_desktop
             self._process = None
             if process is None or process.returncode is not None:
                 return
             self._stopping = process
-            self._stopping_desktop = desktop
-            cleanup = asyncio.create_task(
-                _kill_pretask_process(process, self._log, desktop=desktop)
-            )
+            cleanup = asyncio.create_task(_kill_pretask_process(process, self._log))
             self._cleanup = cleanup
             # 进程核对可能仍在 to_thread() 中。统一取消仅可打断等待，
             # 不能取消真正负责清理的任务，否则后续释放预约永远等不到。
@@ -448,30 +411,18 @@ async def _wait_pretask_exit(process: Any, timeout: float) -> bool:
 
 
 async def _kill_pretask_process(
-    process: Any, append_log: Callable[[str], None], *, desktop: bool
+    process: Any, append_log: Callable[[str], None]
 ) -> None:
     """结束运行前设置进程本身，以及它下面一路都是脚本解释器的后代。"""
-    from auto_mas_core.host.utils_common_process_operations import (
-        managed_process,
-        terminate_process,
-    )
-
-
     # 先记下要一起结束的脚本解释器后代（pretask 一死，按父子关系就查不到了）。只认
     # 一路都是脚本解释器的那一支：游戏 / 启动器以及它们起的进程都不在其中。
     scripts = await asyncio.to_thread(_snapshot_pretask_script_descendants, process.pid)
     # 不用 process.wait()：它要等输出管道关闭才返回，继承了管道的游戏不退它就不返回。
     try:
         if process.returncode is None:
-            if not desktop:
-                process.terminate()
-            elif target := managed_process(process.pid):
-                terminate_process(target)
+            process.terminate()
         if not await _wait_pretask_exit(process, 5):
-            if not desktop:
-                process.kill()
-            else:
-                await process.stop()
+            process.kill()
             if not await _wait_pretask_exit(process, 5):
                 logger.warning(
                     f"MaaFW 运行前设置进程（pid {process.pid}）强制结束后 5 秒仍未退出"

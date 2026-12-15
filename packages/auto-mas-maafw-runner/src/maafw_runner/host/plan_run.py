@@ -149,7 +149,6 @@ class MaaFWPlanRunRequest:
       （``device_config.task_start_gate``），在借到运行环境之后才算，借环境的耗时算在等待里。
     - ``agent_plans``：沿用的 agent 命令计划（同一账号这一轮的重试）；None 时用这次借环境算出的。
     - ``extra_env``：盖在运行环境变量上的进程环境（ModAVD 的 adb server 端口）。
-    - ``desktop``：在桌面分身里跑时的目标（``desktop_process_target`` 的值），None 是普通子进程。
     - ``avd_emulator``：设备是 ModAVD 时给设备入口（``supports_maafw_adb_extra_version``），借到
       运行环境后按 MaaFramework 版本过门槛；其余设备 None。
     """
@@ -382,7 +381,6 @@ class MaaFWPlanRun:
         self, run_deadline_at: float, resources: AsyncExitStack
     ) -> MaaFWRunResult:
         from auto_mas_core.host.utils_common_process_runner import create_subprocess
-        from auto_mas_core.host.utils_common_process_scope import current_process_scope
         from auto_mas_core.services import run_in_worker
 
         request = self._request
@@ -579,44 +577,20 @@ class MaaFWPlanRun:
                 **runner_environment.env,
                 **request.extra_env,
             }
-            if (desktop := request.desktop) is not None:
-                from auto_mas_core.host.utils_windows_desktop_session_process_runner import (
-                    launch_desktop_process,
+            with self._operation("start_script"):
+                process = await create_subprocess(
+                    str(runner_environment.python_executable),
+                    "-m",
+                    "maafw_runner.core.runner.worker",
+                    cwd=str(Path.cwd()),
+                    env=worker_env,
+                    stdin=asyncio.subprocess.PIPE,
+                    stdout=asyncio.subprocess.PIPE,
+                    stderr=asyncio.subprocess.PIPE,
+                    # 默认 64 KiB：agent 原样转发的输出、原生 ERROR 日志里整份 pipeline JSON
+                    # 都可能更长，超了 readline 就抛错、读取任务退出，worker 写满管道后挂到硬超时
+                    limit=WORKER_STREAM_LINE_LIMIT,
                 )
-
-                scope = current_process_scope.get()
-                if scope is not None:
-                    scope.ensure_can_start()
-                with self._operation("start_script"):
-                    process = await launch_desktop_process(
-                        desktop,
-                        argv=[
-                            str(runner_environment.python_executable),
-                            "-m",
-                            "maafw_runner.core.runner.worker",
-                        ],
-                        cwd=Path.cwd(),
-                        env=worker_env,
-                        stdin=job_bytes,
-                        stream_limit=WORKER_STREAM_LINE_LIMIT,
-                    )
-                if scope is not None:
-                    scope.retain_desktop_process(process.stop)
-            else:
-                with self._operation("start_script"):
-                    process = await create_subprocess(
-                        str(runner_environment.python_executable),
-                        "-m",
-                        "maafw_runner.core.runner.worker",
-                        cwd=str(Path.cwd()),
-                        env=worker_env,
-                        stdin=asyncio.subprocess.PIPE,
-                        stdout=asyncio.subprocess.PIPE,
-                        stderr=asyncio.subprocess.PIPE,
-                        # 默认 64 KiB：agent 原样转发的输出、原生 ERROR 日志里整份 pipeline JSON
-                        # 都可能更长，超了 readline 就抛错、读取任务退出，worker 写满管道后挂到硬超时
-                        limit=WORKER_STREAM_LINE_LIMIT,
-                    )
             worker_id = service.register_worker(process)
         finally:
             # 即使子进程启动后的回调或登记失败，也要回收已创建的进程和管道。
@@ -937,9 +911,6 @@ class MaaFWPlanRun:
         """等 worker 退出；结果已经回传的话只再等有限时间。"""
 
         async def wait_exit():
-            if self._request.desktop is not None:
-                code, _, _ = await process.wait()
-                return code
             return await process.wait()
 
         exit_task = asyncio.ensure_future(wait_exit())
@@ -975,11 +946,6 @@ class MaaFWPlanRun:
         process = self._process
         self._process = None
         if process is None or process.returncode is not None:
-            return
-
-        if self._request.desktop is not None:
-            with self._operation("stop_script"):
-                await process.stop()
             return
 
         # 必须在 terminate 之前把后代记下来：Windows 的 TerminateProcess 是立即

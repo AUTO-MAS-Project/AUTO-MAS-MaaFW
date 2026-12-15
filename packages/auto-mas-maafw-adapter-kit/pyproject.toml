@@ -14,7 +14,7 @@ authors = [{ name = "AUTO-MAS Team" }]
 # 是库，不是插件：不带 auto-mas-plugin 关键词，不进插件市场
 keywords = ["auto-mas-library"]
 dependencies = [
-    "auto-mas-core==5.10.0b2.dev2",
+    "auto-mas-core==5.10.0b2.dev4",
     "auto-mas-maafw-interface>=0.3.2,<0.4",
     "auto-mas-maafw-native>=0.3.1,<0.4",
 ]

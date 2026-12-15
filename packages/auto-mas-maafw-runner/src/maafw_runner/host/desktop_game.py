@@ -5,7 +5,7 @@
 AttachOnly 兜底关闭的分界）全是它自己的、跨尝试保留；什么时候开、什么时候关由流程决定。
 
 - **只收普通数据**：配置里的原值由流程在每个调用点现取，装进 ``MaaFWDesktopGameSpec``；interface 的
-  控制器模型、桌面分身目标（``desktop_process_target.get()``）作参数传入。不读脚本 / 账号配置，不碰调用方。
+  控制器模型作参数传入。不读脚本 / 账号配置，不碰调用方。
 - **输出只有两条路**：返回值，与 ``plan_run`` 同形的事件出口（``MaaFWPlanRunSink``）——账号日志一行
   （``MaaFWPlanRunLog``，失败类的 ``warning`` 为真）、运行进度点（``MaaFWPlanRunPoint``：``start_game`` 的
   entered / succeeded / failed / cancelled 与 ``run_flow.operation`` 同义，``stop_game`` 照原来的先后）。
@@ -40,7 +40,6 @@ from maafw_interface.interface.models import MaaFWInterface
 from ._sdk import get_logger
 from .device_config import (
     find_controller,
-    list_desktop_window_matches,
     match_controller_windows,
     match_windows_in_session,
     optional_int,
@@ -213,7 +212,7 @@ class MaaFWDesktopGame:
         *,
         interface: MaaFWInterface | None,
         controller_name: str | None,
-        desktop: Any,
+        desktop: Any = None,
     ) -> None:
         """由 MAS 负责启动/激活桌面游戏客户端，供后续窗口解析使用（调用方只在 Win32 下调）。"""
 
@@ -474,15 +473,7 @@ class MaaFWDesktopGame:
         deadline = loop.time() + wait_time
 
         async def match_before_deadline():
-            if desktop is None:
-                return await match_windows_in_session(controller)
-            try:
-                async with asyncio.timeout_at(deadline):
-                    return await match_windows_in_session(controller)
-            except TimeoutError as exc:
-                raise RuntimeError(
-                    f"游戏窗口在 {wait_time}s 内未就绪: {game_path.name}"
-                ) from exc
+            return await match_windows_in_session(controller)
 
         waited = False
         process_detected = False
@@ -522,9 +513,6 @@ class MaaFWDesktopGame:
                 break
             await asyncio.sleep(min(poll_interval, remaining))
             waited = True
-
-        if desktop is not None:
-            raise RuntimeError(f"游戏窗口在 {wait_time}s 内未就绪: {game_path.name}")
 
         if not explicit_hwnd:
             matches = await match_windows_in_session(controller)
@@ -640,7 +628,7 @@ class MaaFWDesktopGame:
         controller_name: str | None,
         controller_type: str | None,
         failed: bool,
-        desktop: Any,
+        desktop: Any = None,
     ) -> None:
         """最终收尾关游戏：MAS 启动的照常关，AttachOnly 再按 ``Game.CloseMode`` 兜底。
 
@@ -702,15 +690,10 @@ class MaaFWDesktopGame:
         ):
             return
         try:
-            if desktop is not None and interface is not None:
-                controller = find_controller(interface, controller_name)
-                pids = {
-                    int(row[3]) for row in await list_desktop_window_matches(controller)
-                }
-            else:
-                pids = await asyncio.to_thread(
-                    self._attached_game_window_pids, interface, controller_name
-                )
+            del desktop
+            pids = await asyncio.to_thread(
+                self._attached_game_window_pids, interface, controller_name
+            )
             exes = [
                 path
                 for path in (_close_game_path(spec), _close_launcher_path(spec))
@@ -794,18 +777,6 @@ def _is_process_path_running(executable_path: Path) -> bool:
 
 async def _open_launch_url(url: str) -> None:
     """用系统默认处理程序打开启动链接（Windows 上是 ShellExecute）。"""
-    from auto_mas_core.host.utils_common_process_session import (
-        desktop_process_target,
-    )
-
-    if (desktop := desktop_process_target.get()) is not None:
-        from auto_mas_core.host.utils_windows_desktop_session_process_runner import (
-            open_in_desktop,
-        )
-
-        await open_in_desktop(desktop, url)
-        return
-
     from auto_mas_core.utils import process_platform
 
     await process_platform.platform_process.open_protocol(url)
