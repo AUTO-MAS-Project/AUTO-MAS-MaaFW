@@ -1,5 +1,5 @@
 <!-- auto-mas:i18n
-{"display_name_i18n":{"zh_CN":"MFW Agent 环境","en":"MFW Agent Environment","ja":"MFW Agent 環境"},"description_i18n":{"zh_CN":"准备 MFW 项目 agent 的 Python 环境与运行池。","en":"Prepares the Python environments and runtime pool for MFW project agents.","ja":"MFW プロジェクトの agent 用 Python 環境とランタイムプールを準備します。"},"tags_i18n":{"zh_CN":["MaaFramework","服务插件"],"en":["MaaFramework","Service plugin"],"ja":["MaaFramework","サービス"]}}
+{"display_name_i18n":{"de_DE":"MFW-Agentenumgebung","sv_SE":"MFW-agentmiljö","zh_TW":"MFW Agent 環境","zh_CN":"MFW Agent 环境","en":"MFW Agent Environment","ja":"MFW Agent 環境"},"description_i18n":{"de_DE":"Bereitet die Python-Umgebungen und den Laufzeitpool für MFW-Projektagenten vor.","sv_SE":"Förbereder Python-miljöerna och körningspoolen för MFW-projektens agenter.","zh_TW":"準備 MFW 專案 agent 的 Python 環境與執行池。","zh_CN":"准备 MFW 项目 agent 的 Python 环境与运行池。","en":"Prepares the Python environments and runtime pool for MFW project agents.","ja":"MFW プロジェクトの agent 用 Python 環境とランタイムプールを準備します。"},"tags_i18n":{"de_DE":["MaaFramework","Dienst-Plugin"],"sv_SE":["MaaFramework","Tjänstplugin"],"zh_TW":["MaaFramework","服務外掛"],"zh_CN":["MaaFramework","服务插件"],"en":["MaaFramework","Service plugin"],"ja":["MaaFramework","サービス"]}}
 -->
 
 # MFW Agent 环境
