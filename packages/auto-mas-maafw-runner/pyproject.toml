@@ -15,7 +15,7 @@ keywords = ["auto-mas-plugin", "auto-mas-id:maafw_runner"]
 # worker 与 agent 环境服务经解析库共用 worker_api，启动前仍核对门面版本。
 # 三方依赖（pydantic、psutil、numpy、maafw 等）由宿主提供，不在这里声明。
 dependencies = [
-    "auto-mas-core==5.10.0b2.dev3",
+    "auto-mas-core==5.10.0b2.dev4",
     "auto-mas-maafw-interface>=0.3.2,<0.4",
     "auto-mas-maafw-native>=0.3.1,<0.4",
     "auto-mas-maafw-agent-env>=0.4.0,<0.5",
