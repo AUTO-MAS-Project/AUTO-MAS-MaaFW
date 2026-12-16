@@ -41,8 +41,8 @@ permissions:
 
 env:
   BATCH: ${{ inputs.wheel_artifact_id }}
-  HOST_SHA: 739b6c7ac603a2d23fcd364b661bb1ab78336f38
-  TARGET_SDK: 5.10.0b2.dev4
+  HOST_SHA: 64d2ac5ad6983a622f608656f772f6e47ca514be
+  TARGET_SDK: 5.10.0b2.dev5
   EXPECTED: ${{ inputs.expected_wheels }}
   MODE: ${{ inputs.enforcement || 'shadow' }}
 
