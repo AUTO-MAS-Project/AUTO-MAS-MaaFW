@@ -8,7 +8,7 @@ from unittest.mock import AsyncMock
 import pytest
 from app.plugin.services import ServiceRegistry
 from app.plugin.types import LifecycleContext, PluginState
-from maafw_adapter_kit import services
+from maafw_interface.host import services
 from maafw_project_update import plugin as project_plugin
 from maafw_project_update.host import (
     env_confirm,
@@ -29,7 +29,9 @@ async def test_open_releases_handle_if_task_creation_fails(monkeypatch):
 
     async def call(name, payload):
         calls.append(name)
-        return services.Reply.from_result({"ok": True, "handle": "open"}, name=name)
+        return services.Reply.from_result(
+            {"ok": True, "job_id": "open", "reservation_id": "token"}, name=name
+        )
 
     with monkeypatch.context() as patch:
         patch.setattr(asyncio, "create_task", _reject_task)
@@ -37,7 +39,11 @@ async def test_open_releases_handle_if_task_creation_fails(monkeypatch):
             SimpleNamespace(call=call), {"script_id": "test"}, inside=AsyncMock()
         )
     assert "未能创建工作任务" in reason
-    assert calls == [f"{services.PROJECT_OPEN}_start", services.PROJECT_OPEN_RELEASE]
+    assert calls == [
+        services.PROJECT_OPEN,
+        services.PROJECT_RUN_RELEASE,
+        "maafw.job.v2.close",
+    ]
 
 
 @pytest.mark.asyncio
@@ -69,31 +75,33 @@ async def test_environment_setup_failure_releases_view(monkeypatch, tmp_path, st
 
 
 @pytest.mark.asyncio
-async def test_release_error_is_reported_after_scope_stops(monkeypatch):
-    finished = asyncio.Event()
-    errors = []
-    retained = set()
+async def test_release_waits_for_scope_and_keeps_unconfirmed_view(
+    monkeypatch, tmp_path, project
+):
+    from maafw_project_update.host import embedded_project
 
-    def retain(task):
-        retained.add(task)
-        task.add_done_callback(retained.discard)
-
-    async def release(*args, **kwargs):
-        raise RuntimeError("交回服务故障")
-
-    monkeypatch.setattr(services, "logger", SimpleNamespace(warning=errors.append))
+    monkeypatch.setattr(embedded_project, "embedded_project_dir", lambda _: tmp_path)
     scope = SimpleNamespace(
-        requested=True, cleanup_failed=False, finished=finished, retain_worker=retain
+        closed=True, requested=True, cleanup_failed=False, finished=asyncio.Event()
     )
-    await services.release_run_reservation(
-        SimpleNamespace(call=release), "demo", scope=scope, account=None
+    monkeypatch.setattr(project.execution, "_process_scope", lambda: scope)
+    reply = await project.reserve_project({"script_id": "demo"})
+    key = reply["reservation_id"]
+    account = project.execution._accounts[key]
+    monkeypatch.setattr(
+        account.pretasks, "exit_confirmation", lambda: AsyncMock(return_value=False)
     )
-    assert retained
-    finished.set()
-    async with asyncio.timeout(2):
-        while retained:
-            await asyncio.sleep(0)
-    assert any("交回服务故障" in error for error in errors)
+    try:
+        assert not (await project.release_project({"reservation_id": key}))["released"]
+        assert project_path.is_project_path_reserved(tmp_path)
+        scope.finished.set()
+        with pytest.raises(RuntimeError, match="退出未确认"):
+            await project.reservations[key].cleanup
+        result = await project.release_project({"reservation_id": key})
+        assert result["code"] == "stop_unconfirmed"
+        assert project_path.is_project_path_reserved(tmp_path)
+    finally:
+        project_path.release_project_path_sync(key)
 
 
 @pytest.fixture
@@ -207,3 +215,76 @@ async def test_confirm_thread_start_failure_releases_all_handed_keys(
         )
     finally:
         await project.on_disable()
+
+
+@pytest.mark.asyncio
+async def test_v2_cancel_release_and_reenter(monkeypatch, project, tmp_path):
+    """从专项的客户端经过实际服务表。退出完成前保持占用，旧预约无法释放新任务。"""
+    from maafw_project_update.host import embedded_project
+
+    monkeypatch.setattr(embedded_project, "embedded_project_dir", lambda _: tmp_path)
+    calls = []
+
+    def require(name):
+        calls.append(name)
+        return getattr(project, project.provides_services[name])
+
+    client = services.ServiceClient(SimpleNamespace(require=require))
+    reserved = await client.call(services.PROJECT_RUN_RESERVE, {"script_id": "demo"})
+    key = reserved["reservation_id"]
+    lease = {"reservation_id": key}
+    entered = asyncio.Event()
+
+    async def hold(_request):
+        entered.set()
+        await asyncio.Event().wait()
+
+    account = project.execution._accounts[key]
+    monkeypatch.setattr(account.pretasks, "run", hold)
+    operation = client.operation(services.RUNNER_PRETASK, wait=0.05)
+    request = services.pretask_request(
+        account=key,
+        project_path=tmp_path,
+        pretasks=[],
+        run_time_limit_minutes=None,
+        plan_env={},
+        extra_env={},
+        secrets=[],
+    )
+    task = asyncio.create_task(operation.run(request))
+    try:
+        await asyncio.wait_for(entered.wait(), 3)
+        assert (
+            await client.call(services.PROJECT_RUN_RESERVE, {"script_id": "other"})
+        ).skipped
+        operation.stop()
+        result = await asyncio.wait_for(task, 3)
+        assert result.code == "cancelled"
+        assert not project._handles.jobs()
+        assert (await client.call(services.RUNNER_FINISH, lease)).ok
+        assert project_path.is_project_path_reserved(tmp_path)
+        assert (await client.call(services.PROJECT_RUN_RELEASE, lease))["released"]
+        assert {"maafw.job.v2.poll", "maafw.job.v2.stop", "maafw.job.v2.close"} <= set(
+            calls
+        )
+        next_lease = await client.call(
+            services.PROJECT_RUN_RESERVE, {"script_id": "other", "purpose": "restore"}
+        )
+        next_key = next_lease["reservation_id"]
+        assert next_key != key
+        try:
+            assert (await client.call(services.PROJECT_RUN_RELEASE, lease))["released"]
+            assert (
+                await client.call(services.RUNNER_PRETASK, request)
+            ).code == "unknown_reservation"
+            assert project_path.is_project_path_reserved(tmp_path)
+        finally:
+            await client.call(
+                services.PROJECT_RUN_RELEASE, {"reservation_id": next_key}
+            )
+    finally:
+        if not task.done():
+            task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+        project_path.release_project_path_sync(key)
+    assert not project_path.is_project_path_reserved(tmp_path)

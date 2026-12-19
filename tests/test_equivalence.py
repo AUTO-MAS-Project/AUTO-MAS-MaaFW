@@ -1,9 +1,9 @@
-"""宿主快照里的原函数与两个库的同名函数，对六个真实项目逐字节对拍。
+"""宿主快照里的原函数与公共库的同名函数，对六个真实项目逐字节对拍。
 
 两边都用宿主环境的解释器（``.venv-eqhost``，由 ``_src`` 的 ``uv.lock`` 建出）各起一个子进程：
 
 - 宿主一侧：工作目录 ``_src``，从 ``app.task.MaaFW...`` 导入原函数；
-- 库一侧：工作目录是临时目录，``PYTHONPATH`` 只放两个库的 ``src``，进程里 ``import app`` 必须失败。
+- 库一侧：工作目录是临时目录，``PYTHONPATH`` 只放公共库的 ``src``，进程里 ``import app`` 必须失败。
 
 两边的第三方包（pydantic、json5、packaging、maafw）是同一份，所以输出里没有任何字段需要归一化：
 项目路径两边相同；``PI_CLIENT_MAAFW_VERSION`` 与预览里的 ``emulatorExtras`` 都取决于环境里装没装
@@ -36,7 +36,6 @@ HOST_PYTHON = Path(
 )
 LIBRARY_PATHS = [
     ROOT / "packages" / "auto-mas-maafw-interface" / "src",
-    ROOT / "packages" / "auto-mas-maafw-native" / "src",
 ]
 WALKREF = Path("D:/MAS/test/walkref")
 PROJECTS = ["m9a", "maaend", "mra", "starres", "maabbb", "maayys"]
@@ -116,14 +115,14 @@ from maafw_interface.runner.task_selection import (
     expand_task_snapshot,
     inspect_task_snapshot,
 )
-from maafw_native.pe import detect_pe_architecture
-from maafw_native.project_runtime import (
+from maafw_interface.native.pe import detect_pe_architecture
+from maafw_interface.native.project_runtime import (
     PROJECT_MAAFW_DLL_NAME,
     probe_bundled_maafw_version,
     project_maafw_runtime_path,
     read_runtime_maafw_version,
 )
-from maafw_native.requirement import resolve_project_maafw_requirement
+from maafw_interface.native.requirement import resolve_project_maafw_requirement
 
 # 宿主原函数自己读 res/version.json（_load_client_version），库改由调用方传入：照同一读法读同一个文件。
 _version = json.loads(Path(sys.argv[2]).read_text(encoding="utf-8")).get("version")

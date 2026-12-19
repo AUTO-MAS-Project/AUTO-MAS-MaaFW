@@ -79,7 +79,7 @@ def _reports(
 
 def _run(cwd, snippet, count=1, **env):
     return subprocess.run(
-        [sys.executable, "-I", "-c", snippet],
+        [sys.executable, "-I", "-X", "utf8", "-c", snippet],
         cwd=cwd,
         env={
             **os.environ,
@@ -101,7 +101,7 @@ def test_release_copies_only_verified_platform_files(tmp_path):
     wheels = [
         _wheel(tmp_path, platform="windows"),
         _wheel(tmp_path, platform="linux"),
-        _wheel(tmp_path, "auto-mas-maafw-native", core=""),
+        _wheel(tmp_path, "auto-mas-maafw-interface", core=""),
     ]
     _reports(tmp_path, wheels)
     (tmp_path / "dist" / "unchecked.tar.gz").write_bytes(b"not checked")
@@ -118,7 +118,7 @@ def test_release_copies_only_verified_platform_files(tmp_path):
 def test_pure_library_is_not_a_skipped_plugin(tmp_path):
     _reports(
         tmp_path,
-        [_wheel(tmp_path, "auto-mas-maafw-native", core="")],
+        [_wheel(tmp_path, "auto-mas-maafw-interface", core="")],
         runtime="NOT_APPLICABLE",
     )
     run = _run(tmp_path, EVIDENCE)

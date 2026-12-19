@@ -8,9 +8,9 @@ from unittest.mock import AsyncMock
 import pytest
 from auto_mas_core.host import utils_common_process_runner
 from maafw_interface.runner.models import MaaFWDeviceConfig, MaaFWRunPlan
-from maafw_runner.host import plan_run
-from maafw_runner.host.services import RunnerServices
-from maafw_runner.host.worker_registry import MaaFWWorkerRegistry
+from maafw_project_update.execution.host import plan_run
+from maafw_project_update.execution.host.services import RunnerServices
+from maafw_project_update.execution.host.worker_registry import MaaFWWorkerRegistry
 
 
 @pytest.fixture
@@ -33,7 +33,6 @@ def plan(tmp_path, monkeypatch):
         attachment_root=tmp_path / "history",
     )
     lease = {
-        "worker_api": [1],
         "venv_path": str(tmp_path),
         "python_executable": "python",
         "runtime_pool_root": str(tmp_path),
@@ -232,7 +231,7 @@ def test_exited_worker_drains_streams_before_release(plan, monkeypatch, fail_lis
 
 
 def test_signal_stop_is_joinable_as_soon_as_hit_is_published(plan, monkeypatch):
-    from maafw_runner.core.runner import runner
+    from maafw_project_update.execution.core.runner import runner
 
     run = runner.MaaFWRunner(plan.request.plan)
     run._task_in_flight = True

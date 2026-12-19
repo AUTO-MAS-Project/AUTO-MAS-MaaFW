@@ -62,10 +62,10 @@ from types import MappingProxyType
 from typing import Any
 
 import json5
-
 from maafw_interface.interface.agent_entry import (
     CFA_FALLBACK_AGENT_ENTRY,
     bundled_python_escape_path,
+    can_use_isolated_python,
     describe_cfa_agent_entry_fallback,
     describe_pretask_exec_outside,
     describe_pretask_python_fallback,
@@ -75,7 +75,8 @@ from maafw_interface.interface.agent_entry import (
     is_relative_entry_path,
     is_uv_launcher,
 )
-from maafw_native.offline_dependencies import is_offline_dependency_file
+from maafw_interface.native.offline_dependencies import is_offline_dependency_file
+
 from .blob_store import LINK_MIN_BYTES, RuntimeBlobStore, place_fresh
 
 MAX_REPORT_ITEMS = 128
@@ -329,6 +330,7 @@ class RequiredPath:
     is_directory: bool
     python_interpreter: bool = False
     missing: bool = False
+    child_args: tuple[str, ...] | None = None
 
 
 @dataclass
@@ -1147,6 +1149,7 @@ class _ProjectionScan:
         allow_excluded_root: bool = False,
         required_path: Path | None = None,
         python_interpreter: bool = False,
+        child_args: tuple[str, ...] | None = None,
         verbatim_runtime: bool = False,
     ) -> None:
         view, strict = self.view, self.strict
@@ -1163,6 +1166,7 @@ class _ProjectionScan:
                         is_directory=False,
                         python_interpreter=True,
                         missing=True,
+                        child_args=child_args,
                     )
                 )
                 return
@@ -1199,6 +1203,7 @@ class _ProjectionScan:
                     label=required_label,
                     is_directory=view.is_dir(exact),
                     python_interpreter=python_interpreter,
+                    child_args=child_args,
                 )
             )
 
@@ -1519,6 +1524,7 @@ class _ProjectionScan:
                             required_path=exec_relative,
                             allow_excluded_root=True,
                             python_interpreter=True,
+                            child_args=tuple(child_args),
                             verbatim_runtime=True,
                         )
                     else:
@@ -1536,6 +1542,7 @@ class _ProjectionScan:
                         complete=False,
                         required_label=label,
                         python_interpreter=True,
+                        child_args=tuple(child_args),
                     )
                 elif strict:
                     raise ProjectionError(f"{label} 声明的路径不存在：{child_exec}")
@@ -1617,7 +1624,7 @@ class _ProjectionScan:
             except ProjectionError as exc:
                 # 越出项目目录（``..`` 上跳过头、绝对路径）：以前整份投影作废，运行前更新每次
                 # 失败、导入也进不来（Sentry AUTO-MAS-BACKEND-NM，MFABD2 的
-                # ``../../python/python.exe``）。与运行计划同一口径（``run_plan._build_pretask_plans``）：
+                # ``../../python/python.exe``）。与运行计划同一口径（``run_plan.build_pretask_plans``）：
                 # 指向项目自带 Python 的映射回项目里，其余这一条 pretask 运行时跳过，只记警告。
                 mapped = bundled_python_escape_path(raw_exec)
                 fallback = base_relative / mapped if mapped is not None else None
@@ -2112,7 +2119,7 @@ def _projected_bundled_maafw_version(
     MaaFramework 报进导入报告，而它根本不进副本（超过 64 MB 的 ``dist/`` 不带）。
     """
 
-    from maafw_native.project_runtime import (
+    from maafw_interface.native.project_runtime import (
         project_maafw_runtime_path,
     )
 
@@ -2485,7 +2492,8 @@ def package_takeover_dirs(
       ``MaaFramework.dll``）不算——那里可能混着项目自己的东西。
     - 项目自带解释器所在目录（原样带走的运行时目标、不是上面的原生库布局）：目录名是
       :data:`EMBEDDED_PYTHON_DIR_NAMES` 之一，或者新包里它确实是一个解释器目录
-      （与 :func:`_is_python_interpreter_dir` 同一组特征）。投影保守模式（agent 是 custom /
+      （与 :func:`_is_python_interpreter_dir` 同一组特征）。缺少仍被引用的程序时保留原目录。
+      投影保守模式（agent 是 custom /
       command / 不透明形态，代码可能在任何地方）下不认解释器目录。
 
     另外，接管目录与声明的资源目录（``resource`` / ``attach_resource_path``）、agent 代码目录
@@ -2568,10 +2576,19 @@ def package_takeover_dirs(
         top = rel.split("/", 1)[0]
         if "/" in rel and top.casefold() in MAAFW_COMPANION_DIR_NAMES:
             candidates.setdefault(top.casefold(), Path(top))
+    # 只带 DLL 或依赖的目录不构成完整替换，不能顺带删掉仍被引用的程序。
+    incomplete = {
+        item.path.parent
+        for item in rules.required
+        if item.label.endswith((".child_exec", ".exec"))
+        and item.path.as_posix().casefold() not in folded_files
+    }
     present: set[str] = set()
     for key, directory in candidates.items():
         prefix = f"{key}/"
-        if overlaps(directory):
+        if overlaps(directory) or (
+            directory in incomplete and interpreter_dir(directory)
+        ):
             continue
         if any(rel.startswith(prefix) for rel in folded_files):
             present.add(directory.as_posix())
@@ -2594,7 +2611,7 @@ def abandoned_interpreter_dirs(
     运行环境，建不出来整次更新回滚。
 
     只认 ``agent[].child_exec`` 写成 ``…/python/python.exe`` 的解释器、目标正好是它所在的目录：
-    planner 只对这种写法在解释器不在时回落到隔离环境（``agent_env.planner._is_bundled_python_pattern``），
+    planner 只对这种写法在解释器不在时回落到隔离环境（``can_use_isolated_python``），
     别的写法（``./runtime/python.exe``、``./.venv/Scripts/python.exe``）去掉之后预检报「声明的 Agent
     程序不存在」，更新永远换不上来。投影保守模式不认；与资源目录、agent 代码目录重叠的不算。
     ``origin=package`` 的旧文件本来就按「不在包里就删」清，这里只是让导入来的也一起走。
@@ -2604,13 +2621,31 @@ def abandoned_interpreter_dirs(
         return set()
     base = rules.base_relative
     folded_files = {str(rel).replace("\\", "/").casefold() for rel in package_files}
-    interpreter_dirs = {
-        required.path.parent
-        for required in rules.required
-        if required.python_interpreter
-        and required.label.endswith(".child_exec")
-        and required.path.as_posix().casefold().endswith("python/python.exe")
-    }
+
+    def entry_exists(raw: str) -> bool:
+        try:
+            path = _normalize_declared_path(raw, base, "Agent 入口")
+        except ProjectionError:
+            return False
+        return path.as_posix().casefold() in folded_files
+
+    # 同一解释器可能被多个 Agent 和可选前置任务引用。任一引用无法切换就保留。
+    interpreter_dirs: set[Path] = set()
+    protected: set[Path] = set()
+    for required in rules.required:
+        if not required.label.endswith((".child_exec", ".exec")):
+            continue
+        if (
+            required.python_interpreter
+            and required.child_args is not None
+            and can_use_isolated_python(
+                required.path.as_posix(), required.child_args, entry_exists
+            )
+        ):
+            interpreter_dirs.add(required.path.parent)
+        else:
+            protected.add(required.path.parent)
+    interpreter_dirs -= protected
     abandoned: set[str] = set()
     for target, mode in rules.targets.items():
         if not mode.verbatim_runtime or target in (ROOT, base):
@@ -2716,7 +2751,7 @@ def _mixed_native_runtime_warning(project_root: Path) -> str | None:
     别的架构投影时本来就剔掉。版本读不出来的不参与「版本不同」的判断。
     """
 
-    from maafw_native.project_runtime import (
+    from maafw_interface.native.project_runtime import (
         PROJECT_MAAFW_DLL_NAME,
         host_runtime_rid_dirs,
         project_maafw_runtime_path,
@@ -2771,7 +2806,7 @@ def _bundled_native_runtime_dir(
     本机那一种不在才退回别的（运行前会按架构不符报出来）。
     """
 
-    from maafw_native.project_runtime import (
+    from maafw_interface.native.project_runtime import (
         project_maafw_runtime_path,
     )
 
@@ -2814,7 +2849,7 @@ def _bundled_architecture_warnings(
     ``_bundled_native_runtime_dir`` 选 ``runtimes/<rid>`` 同一个近似。
     """
 
-    from maafw_native.project_runtime import (
+    from maafw_interface.native.project_runtime import (
         describe_plugin_architecture_mismatch,
         describe_runtime_architecture_mismatch,
     )
@@ -2869,7 +2904,7 @@ def probe_bundled_python_version(root: Path, rules: ProjectionRules) -> str | No
 def probe_bundled_maafw_version(root: Path) -> str | None:
     """来源（或更新包）自带 MaaFramework 原生库的版本；探测逻辑在原生库识别库（``native.project_runtime``）。"""
 
-    from maafw_native.project_runtime import (
+    from maafw_interface.native.project_runtime import (
         probe_bundled_maafw_version as _probe,
     )
 

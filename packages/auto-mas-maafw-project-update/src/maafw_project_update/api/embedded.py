@@ -526,7 +526,7 @@ async def _previous_maafw_version(copy_dir: Path) -> str | None:
     """副本换树（重导 / 克隆覆盖）之前它钉定的 maafw 精确版本；没有副本或读不出为 None。"""
 
     # 原生库识别库：与 agent 环境回收时比对的是同一份实现
-    from maafw_native.requirement import project_exact_maafw_version
+    from maafw_interface.native.requirement import project_exact_maafw_version
 
     if not copy_dir.is_dir():
         return None
@@ -649,13 +649,13 @@ def _view_architecture_warnings(view: Path, source: Path | None) -> list[str]:
     ``nativePluginPaths`` 优先，缺省 ``plugins/``）。
     """
 
+    from maafw_interface.native.project_runtime import (
+        describe_plugin_architecture_mismatch,
+        describe_project_runtime_architecture_mismatch,
+    )
     from maafw_interface.runner.run_plan import (
         MaaFWRunPlanError,
         _build_native_plugin_paths,
-    )
-    from maafw_native.project_runtime import (
-        describe_plugin_architecture_mismatch,
-        describe_project_runtime_architecture_mismatch,
     )
 
     messages: list[str] = []

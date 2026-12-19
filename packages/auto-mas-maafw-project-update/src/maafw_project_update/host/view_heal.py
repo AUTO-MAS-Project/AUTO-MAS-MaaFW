@@ -39,6 +39,7 @@ from pathlib import Path
 from typing import Any
 
 import httpx
+from auto_mas_core.host.utils import get_logger
 
 from maafw_project_update.core.project_update.projection_heal import (
     HealOutcome,
@@ -56,7 +57,6 @@ from maafw_project_update.host.embedded_project import (
 )
 from maafw_project_update.host.update_session import UpdateProxy, UpdateSession
 from maafw_project_update.host.view_update import latest_entry
-from auto_mas_core.host.utils import get_logger
 
 logger = get_logger("MFW 投影补齐")
 

@@ -21,12 +21,10 @@
 from __future__ import annotations
 
 import asyncio
-import secrets
-import time
 from collections.abc import Callable, Mapping
 from typing import TYPE_CHECKING, Any
 
-from maafw_interface.service_calls import HandleTable, ServiceJob, exception_result
+from maafw_interface.host.service_calls import HandleTable, ServiceJob, exception_result
 
 from .. import contract
 
@@ -122,20 +120,6 @@ def display_name(script_id: str) -> str:
     return name or str(script_id)[:8]
 
 
-class _ServiceResolve:
-    """经 ``owner_register`` 服务登记的属主「取入口的办法」；停用 / 启用清表时据类型认出来。"""
-
-    __slots__ = ("_entry",)
-
-    def __init__(self, entry: Any) -> None:
-        self._entry = entry
-
-    def __call__(self) -> Any:
-        # 每次现取：属主的服务此刻没登记就交回 None，owners 当成「属主没登记」
-        entry = self._entry
-        return entry if entry.available() else None
-
-
 def _current_scope() -> Any:
     from auto_mas_core.host.utils_common_process_scope import current_process_scope
 
@@ -153,10 +137,6 @@ class ProjectServices:
         )
         #: 打开作业的句柄 → 它拿的视图预约（交回后删）。
         self._open_keys: dict[str, str] = {}
-        #: 预下载候选：token → (项目身份, (下载时的项目版本, 发现结果), 建立时刻)。
-        self._prefetched: dict[str, tuple[Any, Any, float]] = {}
-        #: 新形属主登记：(属主名, 服务名前缀) → 取入口的函数（同一属主重复登记交回同一个，owners 认 is）。
-        self._owner_prefixes: dict[tuple[str, str], Callable[[], Any]] = {}
 
     # ------------------------------------------------------------------
     # 公共小件
@@ -226,7 +206,6 @@ class ProjectServices:
         failure_code: str = "internal_error",
         cancelled_result: Mapping[str, Any] | None = None,
     ) -> dict[str, Any]:
-        self._sweep_prefetched()
         started = self._handles.start(
             family,
             job_fn,
@@ -236,27 +215,9 @@ class ProjectServices:
         )
         # 让作业任务先跑到第一个 await（登记好自己的停止回调）再把句柄交出去：任务还没开始就被
         # ``_stop`` 取消时，句柄表里的作业永远到不了终态，调用方会一直轮询下去。
-        await asyncio.sleep(0)
+        started["job_id"] = started.pop("handle")
+        started["can_stop"] = family not in contract.NO_STOP_FAMILIES
         return started
-
-    async def _poll(self, service: str, family: str, request: Any) -> dict[str, Any]:
-        _, failure = self._parse(service, request)
-        if failure is not None:
-            return failure
-        self._sweep_prefetched()
-        return await self._handles.poll(family, request)
-
-    def _stop(self, service: str, family: str, request: Any) -> dict[str, Any]:
-        _, failure = self._parse(service, request)
-        if failure is not None:
-            return failure
-        return self._handles.stop(family, request)
-
-    def _close(self, service: str, family: str, request: Any) -> dict[str, Any]:
-        _, failure = self._parse(service, request)
-        if failure is not None:
-            return failure
-        return self._handles.close(family, request)
 
     def _on_discard(self, job: ServiceJob) -> None:
         """终态作业离开句柄表：打开作业没交回的预约交回。"""
@@ -267,7 +228,9 @@ class ProjectServices:
     def _release_open_key(self, handle: str) -> None:
         from .project_path import release_project_path_sync
 
-        release_project_path_sync(self._open_keys.pop(handle, None))
+        token = self._open_keys.pop(handle, None)
+        if token is not None and token not in self.reservations:
+            release_project_path_sync(token)
 
     def _release_open_keys_when_done(self, jobs: list[ServiceJob]) -> None:
         """停用 / 退出清表时：打开作业的预约等作业做完再交回（工作线程还在改视图时不先放）。"""
@@ -283,82 +246,9 @@ class ProjectServices:
                     lambda _task, handle=job.handle: self._release_open_key(handle)
                 )
 
-    def _sweep_prefetched(self) -> None:
-        now = time.monotonic()
-        for token in [
-            token
-            for token, (_, _, created) in self._prefetched.items()
-            if now - created >= PREFETCH_TOKEN_TTL_SECONDS
-        ]:
-            del self._prefetched[token]
-
     # ------------------------------------------------------------------
     # 版本、属主登记
     # ------------------------------------------------------------------
-
-    async def project_version(self, request: Any = None) -> dict[str, Any]:
-        _, failure = self._parse(f"{contract.PROJECT}.version", request)
-        if failure is not None:
-            return failure
-        from ..plugin import PACKAGE_NAME, PACKAGE_VERSION
-
-        return {"ok": True, "package": PACKAGE_NAME, "version": PACKAGE_VERSION}
-
-    async def project_owner_register(self, request: Any = None) -> dict[str, Any]:
-        parsed, failure = self._parse(f"{contract.PROJECT}.owner_register", request)
-        if failure is not None:
-            return failure
-        from . import owners
-        from .owner_services import ServiceOwnerEntry
-
-        name, prefix = parsed.name, parsed.prefix
-        resolve = self._owner_prefixes.get((name, prefix))
-        if resolve is None:
-            resolve = _ServiceResolve(ServiceOwnerEntry(name, prefix, self.services))
-        # 同名再登记以新的为准（owners 里替换并记一句）；同名换了前缀时旧前缀的取入口函数一并丢掉，
-        # 与注销（_forget_owner）一样不留旧的
-        owners.register_owner(name, resolve=resolve)
-        for key in [
-            key for key in self._owner_prefixes if key[0] == name and key[1] != prefix
-        ]:
-            del self._owner_prefixes[key]
-        self._owner_prefixes[(name, prefix)] = resolve
-        # 启动期维护因属主没登记跳过了迁移时，补跑一轮（Plugin 上实现）
-        self._schedule_rerun_after_owner()
-        return {"ok": True}
-
-    async def project_owner_unregister(self, request: Any = None) -> dict[str, Any]:
-        parsed, failure = self._parse(f"{contract.PROJECT}.owner_unregister", request)
-        if failure is not None:
-            return failure
-        self._forget_owner(parsed.name)
-        return {"ok": True}
-
-    def _forget_owner(self, name: str) -> None:
-        """撤掉属主服务登记。"""
-
-        from . import owners
-
-        owners.unregister_owner(name)
-        for key in [key for key in self._owner_prefixes if key[0] == name]:
-            del self._owner_prefixes[key]
-
-    def _forget_all_owners(self) -> None:
-        """撤掉经 ``owner_register`` 服务登记的全部属主（停用、退出、启用时）。
-
-        连带重载时本模块不重新导入，属主表跟着留下；上一代专项的注销可能被调用门拒掉没送达，不把它们
-        的登记留给下一代。直接调 ``owners.register_owner`` 登记的不在此列（登记方自己撤）。
-        """
-
-        from . import owners
-
-        stale = owners.clear_owners(
-            only=lambda resolve: isinstance(resolve, _ServiceResolve)
-        )
-        if stale and not self._owner_prefixes:
-            # 本实例没登记过却在表里：是上一代留下的
-            _logger().info(f"撤掉上一代留下的托管属主登记：{', '.join(stale)}")
-        self._owner_prefixes.clear()
 
     # ------------------------------------------------------------------
     # 短操作
@@ -409,7 +299,9 @@ class ProjectServices:
         try:
             path = await maafw_script_icon_file(parsed.script_id)
         except FileNotFoundError as exc:
-            _logger().debug(f"MFW 项目图标取不到: scriptId={parsed.script_id}, 原因: {exc}")
+            _logger().debug(
+                f"MFW 项目图标取不到: scriptId={parsed.script_id}, 原因: {exc}"
+            )
             return {"ok": False, "code": "not_found"}
         return {"ok": True, "path": str(path)}
 
@@ -511,48 +403,6 @@ class ProjectServices:
             return _skipped("occupied", SKIP_OCCUPIED)
         return {"ok": True, "key": key}
 
-    async def project_run_release(self, request: Any = None) -> dict[str, Any]:
-        """交回账号运行的预约；``after_job`` 是还在跑的修复作业时挂到它完成上（同原
-        ``project_path.release_run_reservation``——已搬到专项共用库——等 ``pending`` 的那两条）。"""
-
-        parsed, failure = self._parse(f"{contract.PROJECT}.run_release", request)
-        if failure is not None:
-            return failure
-        from .project_path import _logger as release_logger
-        from .project_path import release_project_path_sync
-
-        key = parsed.key
-        keep_on_error = parsed.on_job_error == "keep"
-        job = (
-            self._handles.get("repair", {"handle": parsed.after_job})
-            if parsed.after_job
-            else None
-        )
-
-        def settle(finished: ServiceJob) -> bool:
-            result = finished.result or {}
-            failed = not result.get("ok") and result.get("code") != "cancelled"
-            if failed and keep_on_error:
-                release_logger.warning(
-                    f"MaaFW 项目核对未确认，保留占用: {result.get('message') or ''}"
-                )
-                return False
-            release_project_path_sync(key)
-            return True
-
-        if job is None:
-            release_project_path_sync(key)
-            return {"ok": True, "released": True, "deferred": False}
-        # 句柄被 run_release 消费：之后再拿它取事件就是 unknown_handle
-        self._handles.close("repair", {"handle": job.handle})
-        if job.finished:
-            released = settle(job)
-            return {"ok": True, "released": released, "deferred": False}
-        task = job.task
-        assert task is not None
-        task.add_done_callback(lambda _task: settle(job))
-        return {"ok": True, "released": False, "deferred": True}
-
     # ------------------------------------------------------------------
     # 打开项目
     # ------------------------------------------------------------------
@@ -571,28 +421,38 @@ class ProjectServices:
             return _skipped(str(skipped.skip), str(skipped.reason))
         key = session._open_key
         # 同来源重建的候选在拿到预约这一刻现抄（与原先「组请求那一刻」同一时机）
-        project_request = self._request(
-            record,
-            owner=parsed.owner,
-            script_name=parsed.script_name,
-            siblings=current_siblings(),
-            round_started_at=_seconds(parsed.round_started_at),
-        )
-        scope = _current_scope()
+        try:
+            project_request = self._request(
+                record,
+                owner=parsed.owner,
+                script_name=parsed.script_name,
+                siblings=current_siblings(),
+                round_started_at=_seconds(parsed.round_started_at),
+            )
+            scope = _current_scope()
 
-        async def run(job: ServiceJob) -> dict[str, Any]:
-            holder["job"] = job
-            # 停止只置打开令牌：正在跑的那一步做完就返回「已停止」，不取消任务
-            job.on_stop(lambda _reason: session._open_stop.set())
-            return self._open_result(await session.prepare(project_request))
+            async def run(job: ServiceJob) -> dict[str, Any]:
+                holder["job"] = job
+                # 停止只置打开令牌：正在跑的那一步做完就返回「已停止」，不取消任务
+                job.on_stop(lambda _reason: session._open_stop.set())
+                return self._open_result(await session.prepare(project_request))
 
-        started = await self._start(
-            "open",
-            run,
-            failure_code="import_failed",
-            cancelled_result={"ok": True, "outcome": "stopped", "record_update": None},
-        )
-        handle = started["handle"]
+            started = await self._start(
+                "open",
+                run,
+                failure_code="import_failed",
+                cancelled_result={
+                    "ok": True,
+                    "outcome": "stopped",
+                    "record_update": None,
+                },
+            )
+        except BaseException:
+            from .project_path import release_project_path_sync
+
+            release_project_path_sync(key)
+            raise
+        handle = started["job_id"]
         if key is not None:
             self._open_keys[handle] = key
         # 预约归句柄（open_release / 收尾时交回），会话里不再拿着
@@ -630,34 +490,6 @@ class ProjectServices:
             record_update=record_update,
             env_confirm_needed=bool(outcome.env_confirm_needed),
         )
-
-    async def project_open_poll(self, request: Any = None) -> dict[str, Any]:
-        return await self._poll(f"{contract.PROJECT}.open_poll", "open", request)
-
-    async def project_open_stop(self, request: Any = None) -> dict[str, Any]:
-        return self._stop(f"{contract.PROJECT}.open_stop", "open", request)
-
-    async def project_open_close(self, request: Any = None) -> dict[str, Any]:
-        return self._close(f"{contract.PROJECT}.open_close", "open", request)
-
-    async def project_open_release(self, request: Any = None) -> dict[str, Any]:
-        """交回打开作业拿的预约并丢掉句柄；作业还没完就挂到它完成上（原 ``_release_after_work``）。"""
-
-        parsed, failure = self._parse(f"{contract.PROJECT}.open_release", request)
-        if failure is not None:
-            return failure
-        job = self._handles.get("open", {"handle": parsed.handle})
-        if job is None:
-            return self._handles.unknown_handle()
-        finished = job.finished
-        if finished:
-            self._release_open_key(job.handle)
-        elif job.task is not None:
-            job.task.add_done_callback(
-                lambda _task, handle=job.handle: self._release_open_key(handle)
-            )
-        self._handles.close("open", {"handle": job.handle})
-        return {"ok": True, "released": finished, "deferred": not finished}
 
     # ------------------------------------------------------------------
     # 运行环境确认、收尾
@@ -698,15 +530,6 @@ class ProjectServices:
             cancelled_result={"ok": True, "outcome": "stopped", "notice": None},
         )
 
-    async def project_confirm_poll(self, request: Any = None) -> dict[str, Any]:
-        return await self._poll(f"{contract.PROJECT}.confirm_poll", "confirm", request)
-
-    async def project_confirm_stop(self, request: Any = None) -> dict[str, Any]:
-        return self._stop(f"{contract.PROJECT}.confirm_stop", "confirm", request)
-
-    async def project_confirm_close(self, request: Any = None) -> dict[str, Any]:
-        return self._close(f"{contract.PROJECT}.confirm_close", "confirm", request)
-
     async def project_finish_start(self, request: Any = None) -> dict[str, Any]:
         parsed, failure = self._parse(f"{contract.PROJECT}.finish_start", request)
         if failure is not None:
@@ -730,12 +553,6 @@ class ProjectServices:
 
         return await self._start("finish", run)
 
-    async def project_finish_poll(self, request: Any = None) -> dict[str, Any]:
-        return await self._poll(f"{contract.PROJECT}.finish_poll", "finish", request)
-
-    async def project_finish_close(self, request: Any = None) -> dict[str, Any]:
-        return self._close(f"{contract.PROJECT}.finish_close", "finish", request)
-
     # ------------------------------------------------------------------
     # 资源包修复
     # ------------------------------------------------------------------
@@ -755,7 +572,7 @@ class ProjectServices:
             run,
             cancelled_result={"ok": True, "checked_now": True, "rerun": None},
         )
-        job = self._handles.get("repair", started) if started.get("ok") else None
+        job = self._handles.lookup(started["job_id"]) if started.get("ok") else None
         retain = getattr(scope, "retain_worker", None)
         if job is not None and job.task is not None and callable(retain):
             # 用户停止后作业交给 run_release 等（核对照样跑完）：宿主收尾会取消作用域上下文里没登记成
@@ -810,15 +627,6 @@ class ProjectServices:
             "rerun": None if rerun is None else {"line": rerun[0], "title": rerun[1]},
         }
 
-    async def project_repair_poll(self, request: Any = None) -> dict[str, Any]:
-        return await self._poll(f"{contract.PROJECT}.repair_poll", "repair", request)
-
-    async def project_repair_stop(self, request: Any = None) -> dict[str, Any]:
-        return self._stop(f"{contract.PROJECT}.repair_stop", "repair", request)
-
-    async def project_repair_close(self, request: Any = None) -> dict[str, Any]:
-        return self._close(f"{contract.PROJECT}.repair_close", "repair", request)
-
     # ------------------------------------------------------------------
     # 补视图（外壳导入的有效根）
     # ------------------------------------------------------------------
@@ -848,16 +656,6 @@ class ProjectServices:
             return _failure(code, error)
 
         return await self._start("view_ensure", run)
-
-    async def project_view_ensure_poll(self, request: Any = None) -> dict[str, Any]:
-        return await self._poll(
-            f"{contract.PROJECT}.view_ensure_poll", "view_ensure", request
-        )
-
-    async def project_view_ensure_close(self, request: Any = None) -> dict[str, Any]:
-        return self._close(
-            f"{contract.PROJECT}.view_ensure_close", "view_ensure", request
-        )
 
     # ------------------------------------------------------------------
     # 复制、删除托管
@@ -909,16 +707,6 @@ class ProjectServices:
 
         return await self._start("script_cloned", run)
 
-    async def project_script_cloned_poll(self, request: Any = None) -> dict[str, Any]:
-        return await self._poll(
-            f"{contract.PROJECT}.script_cloned_poll", "script_cloned", request
-        )
-
-    async def project_script_cloned_close(self, request: Any = None) -> dict[str, Any]:
-        return self._close(
-            f"{contract.PROJECT}.script_cloned_close", "script_cloned", request
-        )
-
     async def project_script_removed_start(self, request: Any = None) -> dict[str, Any]:
         parsed, failure = self._parse(
             f"{contract.PROJECT}.script_removed_start", request
@@ -953,16 +741,6 @@ class ProjectServices:
 
         return await self._start("script_removed", run)
 
-    async def project_script_removed_poll(self, request: Any = None) -> dict[str, Any]:
-        return await self._poll(
-            f"{contract.PROJECT}.script_removed_poll", "script_removed", request
-        )
-
-    async def project_script_removed_close(self, request: Any = None) -> dict[str, Any]:
-        return self._close(
-            f"{contract.PROJECT}.script_removed_close", "script_removed", request
-        )
-
     # ------------------------------------------------------------------
     # 项目更新：更新、预下载、发现
     # ------------------------------------------------------------------
@@ -974,19 +752,9 @@ class ProjectServices:
         if failure is not None:
             return failure
         record = self._record(parsed.record)
-        prefetched = (
-            self._prefetched.pop(parsed.prefetch_token, None)
-            if parsed.prefetch_token
-            else None
-        )
 
         async def run(job: ServiceJob) -> dict[str, Any]:
             session = self._session(job, parsed.script_id)
-            if prefetched is not None:
-                # 预下载的候选（单次使用）交回会话：更新在谱系锁内按项目身份核对后用
-                identity, update, _created = prefetched
-                session._prefetched_project_identity = identity
-                session._prefetched_project_update = update
             job.on_stop(self._stop_handler(job, session))
             if parsed.stop_requested:
                 session.stop()
@@ -1007,70 +775,6 @@ class ProjectServices:
             run,
             cancelled_result={"ok": True, "outcome": "stopped", "notice": None},
         )
-
-    async def project_update_update_poll(self, request: Any = None) -> dict[str, Any]:
-        return await self._poll(
-            f"{contract.PROJECT_UPDATE}.update_poll", "update", request
-        )
-
-    async def project_update_update_stop(self, request: Any = None) -> dict[str, Any]:
-        return self._stop(f"{contract.PROJECT_UPDATE}.update_stop", "update", request)
-
-    async def project_update_update_close(self, request: Any = None) -> dict[str, Any]:
-        return self._close(f"{contract.PROJECT_UPDATE}.update_close", "update", request)
-
-    async def project_update_prefetch_start(
-        self, request: Any = None
-    ) -> dict[str, Any]:
-        parsed, failure = self._parse(
-            f"{contract.PROJECT_UPDATE}.prefetch_start", request
-        )
-        if failure is not None:
-            return failure
-        record = self._record(parsed.record)
-
-        async def run(job: ServiceJob) -> dict[str, Any]:
-            session = self._session(job, parsed.script_id)
-            await session.prefetch(self._request(record, owner=parsed.owner))
-            if session._prefetched_project_update is None:
-                return _skipped(session.prefetch_skip_reason or "no_candidate", "")
-            token = secrets.token_hex(16)
-            self._prefetched[token] = (
-                session._prefetched_project_identity,
-                session._prefetched_project_update,
-                time.monotonic(),
-            )
-            return {"ok": True, "outcome": "downloaded", "token": token}
-
-        return await self._start("prefetch", run, failure_code="prefetch_failed")
-
-    async def project_update_prefetch_poll(self, request: Any = None) -> dict[str, Any]:
-        return await self._poll(
-            f"{contract.PROJECT_UPDATE}.prefetch_poll", "prefetch", request
-        )
-
-    async def project_update_prefetch_stop(self, request: Any = None) -> dict[str, Any]:
-        return self._stop(
-            f"{contract.PROJECT_UPDATE}.prefetch_stop", "prefetch", request
-        )
-
-    async def project_update_prefetch_close(
-        self, request: Any = None
-    ) -> dict[str, Any]:
-        return self._close(
-            f"{contract.PROJECT_UPDATE}.prefetch_close", "prefetch", request
-        )
-
-    async def project_update_prefetch_discard(
-        self, request: Any = None
-    ) -> dict[str, Any]:
-        parsed, failure = self._parse(
-            f"{contract.PROJECT_UPDATE}.prefetch_discard", request
-        )
-        if failure is not None:
-            return failure
-        self._prefetched.pop(parsed.token, None)
-        return {"ok": True}
 
     async def project_update_discover_start(
         self, request: Any = None
@@ -1103,23 +807,6 @@ class ProjectServices:
 
         return await self._start("discover", run, failure_code="discover_failed")
 
-    async def project_update_discover_poll(self, request: Any = None) -> dict[str, Any]:
-        return await self._poll(
-            f"{contract.PROJECT_UPDATE}.discover_poll", "discover", request
-        )
-
-    async def project_update_discover_stop(self, request: Any = None) -> dict[str, Any]:
-        return self._stop(
-            f"{contract.PROJECT_UPDATE}.discover_stop", "discover", request
-        )
-
-    async def project_update_discover_close(
-        self, request: Any = None
-    ) -> dict[str, Any]:
-        return self._close(
-            f"{contract.PROJECT_UPDATE}.discover_close", "discover", request
-        )
-
     # ------------------------------------------------------------------
     # 停用、退出
     # ------------------------------------------------------------------
@@ -1137,7 +824,7 @@ class ProjectServices:
     async def shutdown_services(self, *, teardown: bool) -> None:
         """停用（``teardown=False``）或退出（``teardown=True``）时收掉句柄表。
 
-        - 停用：对在途作业置停止、取消作业任务；打开作业的预约等作业做完再交回；清空句柄表与预下载候选。
+        - 停用：对在途作业置停止、取消作业任务；打开作业的预约等作业做完再交回；清空句柄表。
         - 退出：对在途作业置停止，最多等 2 秒，然后清表；预约同上。
         """
 
@@ -1147,7 +834,6 @@ class ProjectServices:
         else:
             self._handles.abort_all("disable")
         self._release_open_keys_when_done(jobs)
-        self._prefetched.clear()
 
 
 class _LazyJob:
@@ -1163,18 +849,3 @@ class _LazyJob:
 
 
 #: 服务名 → 本类上的方法名（``plugin.provides_services`` 用）。
-SERVICE_METHODS: dict[str, str] = {
-    name: contract.method_name(name) for name in contract.SERVICE_NAMES
-}
-
-
-__all__ = [
-    "BLOCKER_JOBS",
-    "PREFETCH_TOKEN_TTL_SECONDS",
-    "SERVICE_METHODS",
-    "STOP_GRACE",
-    "TEARDOWN_WAIT_SECONDS",
-    "UNKNOWN_HANDLE_MESSAGE",
-    "ProjectServices",
-    "display_name",
-]

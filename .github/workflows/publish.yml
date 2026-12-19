@@ -2,7 +2,7 @@ name: 发布 PyPI 包
 
 # 什么时候发（方案 §5）：
 # - 推到 main 且某个包的 pyproject.toml 版本号变了：发这个包（一次改了几个就发几个）。
-# - 包级标签 <发行包名>-v<版本>（如 auto-mas-maafw-runner-v0.1.1）：补发这一个包。
+# - 包级标签 <发行包名>-v<版本>（如 auto-mas-maafw-project-update-v0.1.1）：补发这一个包。
 # - 手动触发：选包、填版本。
 # 保险：仓库变量 PUBLISH_ENABLED 不是 'true' 时只构建不上传。
 
@@ -14,12 +14,9 @@ on:
         required: true
         type: choice
         options:
-          - auto-mas-maafw-native
           - auto-mas-maafw-interface
-          - auto-mas-maafw-agent-env
-          - auto-mas-maafw-runner
           - auto-mas-maafw-project-update
-          - auto-mas-maafw-adapter-kit
+
       version:
         description: 该包 pyproject.toml 里的版本号
         required: true
@@ -29,12 +26,8 @@ on:
     paths:
       - packages/*/pyproject.toml
     tags:
-      - "auto-mas-maafw-native-v*"
       - "auto-mas-maafw-interface-v*"
-      - "auto-mas-maafw-agent-env-v*"
-      - "auto-mas-maafw-runner-v*"
       - "auto-mas-maafw-project-update-v*"
-      - "auto-mas-maafw-adapter-kit-v*"
 
 permissions:
   contents: read

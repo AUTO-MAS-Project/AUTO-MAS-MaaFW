@@ -4,7 +4,7 @@
 
     python scripts/check_dists.py <放 wheel / sdist 的目录> [--ref HEAD] [--list]
 
-``<目录>`` 下递归找六个包的 ``*.whl`` 与 ``*.tar.gz``（``scripts/build_all.py`` 或 ``uv build`` 的产物都行），
+``<目录>`` 下递归找两个包的 ``*.whl`` 与 ``*.tar.gz``（``scripts/build_all.py`` 或 ``uv build`` 的产物都行），
 每个包必须恰好一个 wheel、一个 sdist。对照的是 git 引用 ``--ref``（缺省 ``HEAD``）里已跟踪的文件，
 所以要从同一个引用的干净导出（``git archive``）构建，再拿这个引用来比；活目录里没被跟踪的
 ``build/lib`` 残留会被 setuptools 悄悄打进 wheel（已删的模块又回来了），本脚本按「wheel 里多出了源码
@@ -18,7 +18,7 @@
 2. wheel 元数据：``Name``、``Version``、``Requires-Python`` 与 ``pyproject.toml`` 相同；``Requires-Dist`` 与
    ``[project] dependencies``（无 extra）、``[project.optional-dependencies]``（带 extra）逐条相同。
 3. sdist：不带构建残留；``src`` 下已跟踪的文件都在、内容相同，``src`` 下除 setuptools 生成的
-   ``*.egg-info`` 外没有多余文件；三块服务插件与共用库的 sdist 不带测试（两块库的 sdist 按惯例带已提交的测试）。
+   ``*.egg-info`` 外没有多余文件；基础服务的 sdist 不带测试，公共库的 sdist 可带已提交的测试。
 
 ``--list`` 另把每个 wheel 的文件清单打出来。退出码：0 通过；1 有问题；2 用法错误。
 """
@@ -41,14 +41,10 @@ from packaging.utils import canonicalize_name
 ROOT = Path(__file__).resolve().parents[1]
 PACKAGES = (
     "auto-mas-maafw-interface",
-    "auto-mas-maafw-native",
-    "auto-mas-maafw-adapter-kit",
-    "auto-mas-maafw-agent-env",
-    "auto-mas-maafw-runner",
     "auto-mas-maafw-project-update",
 )
-#: sdist 按惯例带已提交测试的两块库
-SDIST_TESTS_ALLOWED = {"auto-mas-maafw-interface", "auto-mas-maafw-native"}
+#: sdist 按惯例带已提交测试的公共库
+SDIST_TESTS_ALLOWED = {"auto-mas-maafw-interface"}
 RESIDUE_PARTS = {"__pycache__", "build", ".pytest_cache", ".ruff_cache", ".tmp"}
 RESIDUE_SUFFIXES = (".pyc", ".pyo", ".orig", ".rej", "~")
 

@@ -3,7 +3,7 @@
 import asyncio
 
 import pytest
-from maafw_interface.service_calls import HandleTable
+from maafw_interface.host.service_calls import HandleTable
 
 
 @pytest.mark.asyncio

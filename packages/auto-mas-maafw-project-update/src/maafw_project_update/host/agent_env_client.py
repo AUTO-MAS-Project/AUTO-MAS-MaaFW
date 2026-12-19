@@ -30,71 +30,26 @@ from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from typing import Any
 
-from maafw_interface.service_calls import (
+from maafw_interface.host.service_calls import (
     CANCEL_DETACH,
     ServiceUnavailable,
-    call_service,
     run_coroutine_from_thread,
-    run_operation,
     service_unavailable_result,
 )
 
 from . import service_slot
 
 #: agent 环境服务名的前缀。
-AGENT_ENV = "maafw.agent_env.v1"
-#: agent 环境插件拿不到、句柄失效时的固定话（实施方案 §1 第 12 条）。
-UNAVAILABLE_MESSAGE = "MFW agent 环境插件已重新加载或停用，本次环境准备的结果拿不到了"
-#: 线程里轮询的等待：停止令牌在两次轮询之间看，取短一点，停止不比原先慢多少。
+UNAVAILABLE_MESSAGE = "运行环境未就绪"
 THREAD_POLL_WAIT_SECONDS = 0.2
-#: 有 ``_stop`` 的族（``reconcile`` 没有）。
 _STOPPABLE = frozenset({"borrow", "prepare", "trial"})
 
-#: 本块用到的 agent 环境操作（``requires``，实施方案 §3.3：15 个）。
-REQUIRED_OPERATIONS: tuple[str, ...] = (
-    "runtime_route",
-    "storage_info",
-    "env_lookup",
-    "prepare_start",
-    "prepare_poll",
-    "prepare_stop",
-    "prepare_close",
-    "trial_start",
-    "trial_poll",
-    "trial_stop",
-    "trial_close",
-    "reconcile_start",
-    "reconcile_poll",
-    "reconcile_close",
-    "cache_prune",
-)
-REQUIRES: tuple[str, ...] = tuple(f"{AGENT_ENV}.{op}" for op in REQUIRED_OPERATIONS)
 
-
-class _Unbound:
-    """槽还没绑（插件没启用、或已停用）：一律按服务不可用处理。"""
-
-    accepting = True
-
-    def require(self, name: str) -> Any:
-        raise ServiceUnavailable(name, "unbound")
-
-
-_UNBOUND = _Unbound()
-
-
-def _resolver() -> Any:
-    resolver = service_slot.resolver()
-    return _UNBOUND if resolver is None else resolver
-
-
-def _name(op: str) -> str:
-    return f"{AGENT_ENV}.{op}"
-
-
-# ---------------------------------------------------------------------------
-# 失败变回异常
-# ---------------------------------------------------------------------------
+async def _invoke(op: str, request: Mapping[str, Any] | None) -> dict[str, Any]:
+    environment = service_slot.environment()
+    if environment is None:
+        raise ServiceUnavailable(op, "unbound")
+    return await getattr(environment, op)(request)
 
 
 class AgentEnvServiceError(RuntimeError):
@@ -147,9 +102,8 @@ def raise_for_failure(result: Mapping[str, Any]) -> Mapping[str, Any]:
 async def call(op: str, request: Mapping[str, Any] | None = None) -> dict[str, Any]:
     """调一个短操作；服务拿不到时回 ``service_unavailable``。"""
 
-    name = _name(op)
     try:
-        value = await call_service(_resolver(), name, request)
+        value = await _invoke(op, request)
     except ServiceUnavailable as exc:
         return service_unavailable_result(exc, UNAVAILABLE_MESSAGE)
     return dict(value) if isinstance(value, Mapping) else {"ok": True, "value": value}
@@ -167,19 +121,42 @@ async def run_job(
     调用方被取消时按 ``cancel_rule`` 收尾（解析库 ``ServiceOperation``）后重抛。
     """
 
-    return await run_operation(
-        _resolver(),
-        _name(family),
-        request,
-        cancel_rule=cancel_rule,
-        unavailable_message=UNAVAILABLE_MESSAGE,
-        on_event=on_event,
-    )
+    try:
+        started = await _invoke(f"{family}_start", request)
+        if not started.get("ok") or not started.get("handle"):
+            return started
+        ticket = {"handle": started["handle"]}
+        cursor = 0
+        try:
+            while True:
+                reply = await _invoke(
+                    f"{family}_poll", {**ticket, "cursor": cursor, "wait": 1.0}
+                )
+                if not reply.get("ok"):
+                    return reply
+                for event in reply["events"]:
+                    if event["seq"] > cursor and on_event:
+                        on_event(event)
+                    cursor = max(cursor, event["seq"])
+                if reply.get("done"):
+                    return reply["result"]
+        except asyncio.CancelledError:
+            if family in _STOPPABLE:
+                await _invoke(f"{family}_stop", ticket)
+                if cancel_rule != CANCEL_DETACH:
+                    while True:
+                        reply = await _invoke(
+                            f"{family}_poll", {**ticket, "cursor": cursor, "wait": 1.0}
+                        )
+                        if not reply.get("ok") or reply.get("done"):
+                            break
+                        cursor = reply["cursor"]
+            raise
+        finally:
+            await _invoke(f"{family}_close", ticket)
+    except ServiceUnavailable as exc:
+        return service_unavailable_result(exc, UNAVAILABLE_MESSAGE)
 
-
-# ---------------------------------------------------------------------------
-# 工作线程里（线程桥）
-# ---------------------------------------------------------------------------
 
 _NO_SCOPE: Any = object()
 
@@ -227,10 +204,9 @@ def _bridged(bridge: Bridge, name: str, request: Mapping[str, Any] | None) -> An
     loop = bridge.loop
     if loop is None or loop.is_closed():
         raise ServiceUnavailable(name, "no_loop")
-    resolver = _resolver()
     return run_coroutine_from_thread(
         loop,
-        _in_scope(bridge.scope, lambda: call_service(resolver, name, request)),
+        _in_scope(bridge.scope, lambda: _invoke(name, request)),
     )
 
 
@@ -239,9 +215,8 @@ def call_threadsafe(
 ) -> dict[str, Any]:
     """工作线程里调一个短操作（:func:`call` 的线程版）。"""
 
-    name = _name(op)
     try:
-        value = _bridged(bridge, name, request)
+        value = _bridged(bridge, op, request)
     except ServiceUnavailable as exc:
         return service_unavailable_result(exc, UNAVAILABLE_MESSAGE)
     return dict(value) if isinstance(value, Mapping) else {"ok": True, "value": value}
@@ -270,7 +245,7 @@ def run_job_threadsafe(
     """
 
     try:
-        started = _bridged(bridge, _name(f"{family}_start"), request)
+        started = _bridged(bridge, f"{family}_start", request)
         if not isinstance(started, Mapping):
             return {"ok": False, "code": "invalid_reply", "message": "", "detail": {}}
         handle = started.get("handle")
@@ -287,10 +262,10 @@ def run_job_threadsafe(
                 and family in _STOPPABLE
             ):
                 stop_sent = True
-                _bridged(bridge, _name(f"{family}_stop"), {"handle": handle})
+                _bridged(bridge, f"{family}_stop", {"handle": handle})
             reply = _bridged(
                 bridge,
-                _name(f"{family}_poll"),
+                f"{family}_poll",
                 {"handle": handle, "cursor": cursor, "wait": poll_wait},
             )
             if not isinstance(reply, Mapping) or not reply.get("ok"):
@@ -310,7 +285,7 @@ def run_job_threadsafe(
             if reply.get("done"):
                 result = reply.get("result")
                 with contextlib.suppress(ServiceUnavailable):
-                    _bridged(bridge, _name(f"{family}_close"), {"handle": handle})
+                    _bridged(bridge, f"{family}_close", {"handle": handle})
                 return dict(result) if isinstance(result, Mapping) else {"ok": False}
     except ServiceUnavailable as exc:
         return service_unavailable_result(exc, UNAVAILABLE_MESSAGE)
@@ -326,23 +301,3 @@ def log_events(
             send_log(str(event.get("message", "")))
 
     return deliver
-
-
-__all__ = [
-    "AGENT_ENV",
-    "REQUIRED_OPERATIONS",
-    "REQUIRES",
-    "THREAD_POLL_WAIT_SECONDS",
-    "UNAVAILABLE_MESSAGE",
-    "AgentEnvServiceError",
-    "Bridge",
-    "call",
-    "call_threadsafe",
-    "capture_bridge",
-    "failure_error",
-    "fallback_bridge",
-    "log_events",
-    "raise_for_failure",
-    "run_job",
-    "run_job_threadsafe",
-]

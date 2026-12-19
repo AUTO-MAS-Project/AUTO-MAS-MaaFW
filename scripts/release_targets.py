@@ -23,12 +23,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 # 发行包名 → 发布环境名（pypi-<导入名去掉 maafw_ 前缀>）。顺序即发布顺序。
 ENVIRONMENTS = {
-    "auto-mas-maafw-native": "pypi-native",
     "auto-mas-maafw-interface": "pypi-interface",
-    "auto-mas-maafw-agent-env": "pypi-agent-env",
-    "auto-mas-maafw-runner": "pypi-runner",
     "auto-mas-maafw-project-update": "pypi-project-update",
-    "auto-mas-maafw-adapter-kit": "pypi-adapter-kit",
 }
 ZERO_SHA = "0" * 40
 

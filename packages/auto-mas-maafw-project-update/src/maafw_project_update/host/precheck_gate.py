@@ -46,6 +46,14 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 import httpx
+from auto_mas_core.host.utils import get_logger
+
+# 版本换算与包索引的两个读法在原生库识别库（agent 环境的安装器读同一份）
+from maafw_interface.native.subprocess_env import (
+    is_package_index_offline,
+    resolve_package_index_candidates,
+)
+from maafw_interface.native.versions import pep440_to_maafw_tag
 from packaging.requirements import InvalidRequirement, Requirement
 from packaging.utils import canonicalize_name
 from packaging.version import InvalidVersion, Version
@@ -60,13 +68,6 @@ from maafw_project_update.core.project_update.precheck_memo import (
     read_runtime_precheck,
     write_runtime_precheck,
 )
-# 版本换算与包索引的两个读法在原生库识别库（agent 环境的安装器读同一份）
-from maafw_native.subprocess_env import (
-    is_package_index_offline,
-    resolve_package_index_candidates,
-)
-from maafw_native.versions import pep440_to_maafw_tag
-from auto_mas_core.host.utils import get_logger
 
 logger = get_logger("MFW 预检备忘")
 

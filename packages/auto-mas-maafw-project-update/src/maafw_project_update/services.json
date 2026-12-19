@@ -1,0 +1,313 @@
+{
+  "schema": "auto-mas.plugin-services/v1",
+  "provider": {
+    "id": "maafw_project_update",
+    "package": "maafw_project_update",
+    "import": "maafw_project_update",
+    "class": "Plugin",
+    "module": "maafw_project_update.plugin"
+  },
+  "services": [
+    {
+      "service": "maafw.job.v2.close",
+      "method": "close_job",
+      "protocol": "MaafwJobV2CloseCall",
+      "async": true,
+      "overload": false,
+      "signature": [
+        "async def __call__(self, request: dict[str, Any]) -> dict[str, Any]: ..."
+      ],
+      "line": 221,
+      "doc": ""
+    },
+    {
+      "service": "maafw.job.v2.poll",
+      "method": "poll_job",
+      "protocol": "MaafwJobV2PollCall",
+      "async": true,
+      "overload": false,
+      "signature": [
+        "async def __call__(self, request: dict[str, Any]) -> dict[str, Any]: ..."
+      ],
+      "line": 203,
+      "doc": ""
+    },
+    {
+      "service": "maafw.job.v2.stop",
+      "method": "stop_job",
+      "protocol": "MaafwJobV2StopCall",
+      "async": true,
+      "overload": false,
+      "signature": [
+        "async def __call__(self, request: dict[str, Any]) -> dict[str, Any]: ..."
+      ],
+      "line": 210,
+      "doc": ""
+    },
+    {
+      "service": "maafw.project.v1.clone_embedded",
+      "method": "project_clone_embedded",
+      "protocol": "MaafwProjectV1CloneEmbeddedCall",
+      "async": true,
+      "overload": false,
+      "signature": [
+        "async def __call__(self, request: Any = None) -> dict[str, Any]: ..."
+      ],
+      "line": 275,
+      "doc": ""
+    },
+    {
+      "service": "maafw.project.v1.get_icon",
+      "method": "project_get_icon",
+      "protocol": "MaafwProjectV1GetIconCall",
+      "async": true,
+      "overload": false,
+      "signature": [
+        "async def __call__(self, request: Any = None) -> dict[str, Any]: ..."
+      ],
+      "line": 293,
+      "doc": ""
+    },
+    {
+      "service": "maafw.project.v1.list_embedded_sources",
+      "method": "project_list_embedded_sources",
+      "protocol": "MaafwProjectV1ListEmbeddedSourcesCall",
+      "async": true,
+      "overload": false,
+      "signature": [
+        "async def __call__(self, request: Any = None) -> dict[str, Any]: ..."
+      ],
+      "line": 257,
+      "doc": ""
+    },
+    {
+      "service": "maafw.project.v1.reimport",
+      "method": "project_reimport",
+      "protocol": "MaafwProjectV1ReimportCall",
+      "async": true,
+      "overload": false,
+      "signature": [
+        "async def __call__(self, request: Any = None) -> dict[str, Any]: ..."
+      ],
+      "line": 284,
+      "doc": ""
+    },
+    {
+      "service": "maafw.project.v2.cloned",
+      "method": "project_script_cloned_start",
+      "protocol": "MaafwProjectV2ClonedCall",
+      "async": true,
+      "overload": false,
+      "signature": [
+        "async def __call__(self, request: Any = None) -> dict[str, Any]: ..."
+      ],
+      "line": 664,
+      "doc": ""
+    },
+    {
+      "service": "maafw.project.v2.confirm",
+      "method": "project_confirm_start",
+      "protocol": "MaafwProjectV2ConfirmCall",
+      "async": true,
+      "overload": false,
+      "signature": [
+        "async def __call__(self, request: Any = None) -> dict[str, Any]: ..."
+      ],
+      "line": 511,
+      "doc": ""
+    },
+    {
+      "service": "maafw.project.v2.context",
+      "method": "project_project_context",
+      "protocol": "MaafwProjectV2ContextCall",
+      "async": true,
+      "overload": false,
+      "signature": [
+        "async def __call__(self, request: Any = None) -> dict[str, Any]: ..."
+      ],
+      "line": 324,
+      "doc": ""
+    },
+    {
+      "service": "maafw.project.v2.ensure_view",
+      "method": "project_view_ensure_start",
+      "protocol": "MaafwProjectV2EnsureViewCall",
+      "async": true,
+      "overload": false,
+      "signature": [
+        "async def __call__(self, request: Any = None) -> dict[str, Any]: ..."
+      ],
+      "line": 634,
+      "doc": ""
+    },
+    {
+      "service": "maafw.project.v2.find",
+      "method": "project_managed_find",
+      "protocol": "MaafwProjectV2FindCall",
+      "async": true,
+      "overload": false,
+      "signature": [
+        "async def __call__(self, request: Any = None) -> dict[str, Any]: ..."
+      ],
+      "line": 308,
+      "doc": ""
+    },
+    {
+      "service": "maafw.project.v2.finish",
+      "method": "project_finish_start",
+      "protocol": "MaafwProjectV2FinishCall",
+      "async": true,
+      "overload": false,
+      "signature": [
+        "async def __call__(self, request: Any = None) -> dict[str, Any]: ..."
+      ],
+      "line": 533,
+      "doc": ""
+    },
+    {
+      "service": "maafw.project.v2.open",
+      "method": "open_project",
+      "protocol": "MaafwProjectV2OpenCall",
+      "async": true,
+      "overload": false,
+      "signature": [
+        "async def __call__(self, request: dict[str, Any]) -> dict[str, Any]: ..."
+      ],
+      "line": 73,
+      "doc": ""
+    },
+    {
+      "service": "maafw.project.v2.peek",
+      "method": "project_project_peek",
+      "protocol": "MaafwProjectV2PeekCall",
+      "async": true,
+      "overload": false,
+      "signature": [
+        "async def __call__(self, request: Any = None) -> dict[str, Any]: ..."
+      ],
+      "line": 363,
+      "doc": ""
+    },
+    {
+      "service": "maafw.project.v2.release",
+      "method": "release_project",
+      "protocol": "MaafwProjectV2ReleaseCall",
+      "async": true,
+      "overload": false,
+      "signature": [
+        "async def __call__(self, request: dict[str, Any]) -> dict[str, Any]: ..."
+      ],
+      "line": 173,
+      "doc": ""
+    },
+    {
+      "service": "maafw.project.v2.removed",
+      "method": "project_script_removed_start",
+      "protocol": "MaafwProjectV2RemovedCall",
+      "async": true,
+      "overload": false,
+      "signature": [
+        "async def __call__(self, request: Any = None) -> dict[str, Any]: ..."
+      ],
+      "line": 710,
+      "doc": ""
+    },
+    {
+      "service": "maafw.project.v2.repair",
+      "method": "repair_project",
+      "protocol": "MaafwProjectV2RepairCall",
+      "async": true,
+      "overload": false,
+      "signature": [
+        "async def __call__(self, request: dict[str, Any]) -> dict[str, Any]: ..."
+      ],
+      "line": 102,
+      "doc": ""
+    },
+    {
+      "service": "maafw.project.v2.reserve",
+      "method": "reserve_project",
+      "protocol": "MaafwProjectV2ReserveCall",
+      "async": true,
+      "overload": false,
+      "signature": [
+        "async def __call__(self, request: dict[str, Any]) -> dict[str, Any]: ..."
+      ],
+      "line": 55,
+      "doc": ""
+    },
+    {
+      "service": "maafw.run.v2.finish",
+      "method": "finish_run",
+      "protocol": "MaafwRunV2FinishCall",
+      "async": true,
+      "overload": false,
+      "signature": [
+        "async def __call__(self, request: dict[str, Any]) -> dict[str, Any]: ..."
+      ],
+      "line": 124,
+      "doc": ""
+    },
+    {
+      "service": "maafw.run.v2.plan",
+      "method": "run_plan",
+      "protocol": "MaafwRunV2PlanCall",
+      "async": true,
+      "overload": false,
+      "signature": [
+        "async def __call__(self, request: dict[str, Any]) -> dict[str, Any]: ..."
+      ],
+      "line": 119,
+      "doc": ""
+    },
+    {
+      "service": "maafw.run.v2.pretask",
+      "method": "run_pretask",
+      "protocol": "MaafwRunV2PretaskCall",
+      "async": true,
+      "overload": false,
+      "signature": [
+        "async def __call__(self, request: dict[str, Any]) -> dict[str, Any]: ..."
+      ],
+      "line": 114,
+      "doc": ""
+    },
+    {
+      "service": "maafw.runtime.v2.check",
+      "method": "runtime_check",
+      "protocol": "MaafwRuntimeV2CheckCall",
+      "async": true,
+      "overload": false,
+      "signature": [
+        "async def __call__(self, request: dict[str, Any]) -> dict[str, Any]: ..."
+      ],
+      "line": 49,
+      "doc": ""
+    },
+    {
+      "service": "maafw.update.v2.apply",
+      "method": "project_update_update_start",
+      "protocol": "MaafwUpdateV2ApplyCall",
+      "async": true,
+      "overload": false,
+      "signature": [
+        "async def __call__(self, request: Any = None) -> dict[str, Any]: ..."
+      ],
+      "line": 748,
+      "doc": ""
+    },
+    {
+      "service": "maafw.update.v2.discover",
+      "method": "project_update_discover_start",
+      "protocol": "MaafwUpdateV2DiscoverCall",
+      "async": true,
+      "overload": false,
+      "signature": [
+        "async def __call__(self, request: Any = None) -> dict[str, Any]: ..."
+      ],
+      "line": 779,
+      "doc": ""
+    }
+  ],
+  "warnings": []
+}

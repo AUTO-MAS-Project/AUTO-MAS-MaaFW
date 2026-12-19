@@ -29,20 +29,19 @@
 
 from __future__ import annotations
 
-import asyncio
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from maafw_project_update.host import owners
+from auto_mas_core.host.utils import get_logger
+
+from maafw_project_update.host import agent_env_client, owners, service_slot
 from maafw_project_update.host.embedded_project import (
     embedded_projects_root,
     is_embedded_copy_dir_name,
     resolve_maafw_project_root,
     view_owner,
 )
-from maafw_project_update.host import agent_env_client, service_slot
-from auto_mas_core.host.utils import get_logger
 
 # 与 ``pool_reconcile`` 同一个 logger 名：这几行原先就在那里记。
 logger = get_logger("MFW 运行池回收")
@@ -210,38 +209,26 @@ def reconcile_in_background(
     _spawn_background(_run, name=f"maafw-pool-reconcile:{reason}")
 
 
-_BACKGROUND: set[asyncio.Future[object]] = set()
-
-
 def _spawn_background(factory, *, name: str) -> None:
-    """起一个不属于调用方进程作用域的后台任务（插件的 ``background_tasks.spawn``）。
-
-    插件没给后台任务组时在事件循环上用脱离作用域的上下文直接建；不在事件循环线程里调时交给插件
-    启用时记下的事件循环。
-    """
-
+    """只能由当前插件的后台任务组回收，重载后丢弃旧实例的排队请求。"""
     spawn = service_slot.spawner()
-    try:
-        loop = asyncio.get_running_loop()
-    except RuntimeError:
-        loop = None
-    if loop is None:
-        target = service_slot.loop()
-        if target is None or target.is_closed():
-            logger.warning(f"MFW 运行池后台回收没能启动（{name}）：插件未启用")
-            return
-        target.call_soon_threadsafe(_spawn_background, factory, name=name)
+    target = service_slot.loop()
+    if spawn is None or target is None or target.is_closed():
+        logger.warning(f"MFW 运行池后台回收未启动（{name}），插件未启用")
         return
-    if spawn is not None:
-        spawn(factory)
-        return
-    from auto_mas_core.host.utils_common_process_scope import (
-        detached_process_context,
-    )
 
-    task = loop.create_task(factory(), name=name, context=detached_process_context())
-    _BACKGROUND.add(task)
-    task.add_done_callback(_BACKGROUND.discard)
+    def submit():
+        if service_slot.spawner() is not spawn:
+            return
+        if spawn(factory) is None:
+            logger.warning(f"MFW 运行池后台回收未启动（{name}），后台任务组已满或关闭")
+
+    try:
+        target.call_soon_threadsafe(submit)
+    except RuntimeError:
+        if not target.is_closed():
+            raise
+        logger.warning(f"MFW 运行池后台回收未启动（{name}），事件循环已关闭")
 
 
 __all__ = [

@@ -24,35 +24,39 @@ import asyncio
 from pathlib import Path
 from typing import Any
 
-from auto_mas_core.host.models_schema import MaaFWGamePackageData, MaaFWInterfacePreviewData
-from maafw_project_update.api.common import (
-    MaaFWApiReply,
-    logger,
-    maafw_effective_root,
-    maafw_managed,
+from auto_mas_core.host.models_schema import (
+    MaaFWGamePackageData,
+    MaaFWInterfacePreviewData,
 )
 from maafw_interface.interface.loader import (
     MaaFWInterfaceLoadError,
     load_interface_model_cached,
 )
 from maafw_interface.interface.models import MaaFWInterface
+from maafw_interface.interface.plan_rules import EMPTY_PLAN_RULES, MaaFWPlanRules
 from maafw_interface.interface.preview import (
     apply_preview_plan_rules,
     build_interface_preview_data,
     interface_text_translator,
 )
 from maafw_interface.log_redact import mask_home_path
+from maafw_interface.runner.game_package import (
+    resolve_game_package,
+    resource_paths_for,
+)
+
+from maafw_project_update.api.common import (
+    MaaFWApiReply,
+    logger,
+    maafw_effective_root,
+    maafw_managed,
+)
 from maafw_project_update.core.project_update.state import redact_text
+from maafw_project_update.host import owners
 from maafw_project_update.host.embedded_project import (
     embedded_projects_root,
     is_embedded_copy_dir_name,
     resolve_maafw_project_root,
-)
-from maafw_interface.interface.plan_rules import EMPTY_PLAN_RULES, MaaFWPlanRules
-from maafw_project_update.host import owners
-from maafw_project_update.host.game_package import (
-    resolve_game_package,
-    resource_paths_for,
 )
 
 

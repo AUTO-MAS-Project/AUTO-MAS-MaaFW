@@ -43,9 +43,10 @@ from collections.abc import Callable, Mapping
 from typing import Any
 
 from auto_mas_core.host.models_schema import WSMaaFWProjectUpdateProgressData
+from auto_mas_core.host.utils import sanitize_log_message
+
 from maafw_project_update.core.project_update.progress import UpdateProgressEvent
 from maafw_project_update.core.project_update.timing import format_duration
-from auto_mas_core.host.utils import sanitize_log_message
 
 STATUS_RUNNING = "running"
 STATUS_SUCCESS = "success"

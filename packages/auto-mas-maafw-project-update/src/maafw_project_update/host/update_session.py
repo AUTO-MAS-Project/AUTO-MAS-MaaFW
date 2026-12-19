@@ -41,12 +41,12 @@ from pathlib import Path
 from typing import Any
 
 import httpx
-
 from auto_mas_core.host.core_script_update import ScriptUpdateRequest, run_script_update
+from auto_mas_core.host.utils_common_process_scope import current_process_scope
+
 from maafw_project_update.core.project_update.progress import UpdateProgressEvent
 from maafw_project_update.host import env_confirm, view_update
 from maafw_project_update.host.embedded_project import GroupMember
-from auto_mas_core.host.utils_common_process_scope import current_process_scope
 
 ProgressSink = Callable[[UpdateProgressEvent], None]
 Members = Sequence[GroupMember] | Callable[[], Sequence[GroupMember]]

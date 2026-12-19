@@ -1,6 +1,6 @@
 # auto-mas-maafw-interface
 
-MaaFramework ProjectInterface（`interface.json`）的解析、运行计划及 Agent 运行库。解析只依赖 pydantic、json5。Agent 运行库还依赖 packaging 和 `auto-mas-maafw-native`，整个包可在没有宿主 SDK 的环境导入。
+MaaFramework ProjectInterface（`interface.json`）的解析、运行计划和 Agent 运行库。`maafw_interface.native` 负责原生库识别。只有宿主侧的 `maafw_interface.host` 需要配套 SDK。
 
 ## 对外接口
 
@@ -15,7 +15,6 @@ MaaFramework ProjectInterface（`interface.json`）的解析、运行计划及 A
 | `maafw_interface.log_redact` | `DETAIL_LOG_PREFIX`、`HOME_TOKEN`、`mask_home_path` 等 |
 | `maafw_interface.run_redaction` | 运行日志按值打码（`secret_log_variants`、`redact_secret_text` 等） |
 | `maafw_interface.service_calls` | MFW 一族跨插件服务调用的通用部分：调用方的起止轮询、取消收尾、忙重试，提供方的句柄表；只用标准库 |
-| `maafw_interface.agent_runtime.worker_api` | worker 与 Agent 环境插件共用的 v1 接口，提供 Agent 环境准备、兼容脚本和 pip 版本约束 |
 
 和宿主原代码不同的地方（其余一律照搬）：
 
@@ -30,7 +29,7 @@ MaaFramework ProjectInterface（`interface.json`）的解析、运行计划及 A
 
 ```powershell
 uv venv .venv-dev --python 3.12
-uv pip install --python .venv-dev\Scripts\python.exe -e packages\auto-mas-maafw-native -e packages\auto-mas-maafw-interface pytest build ruff
+uv pip install --python .venv-dev\Scripts\python.exe -e packages\auto-mas-maafw-interface pytest build ruff
 .\.venv-dev\Scripts\python.exe -m pytest packages\auto-mas-maafw-interface\tests -q -p no:cacheprovider --basetemp "$env:TEMP\blk-pytest"
 .\.venv-dev\Scripts\python.exe -m ruff check .
 .\.venv-dev\Scripts\python.exe -m ruff format --check .
@@ -51,7 +50,7 @@ cmd /c "git -C D:\MAS\code\main show 048993fca:res/version.json > _src\res\versi
 .\.venv-dev\Scripts\python.exe -m pytest tests -q -p no:cacheprovider --basetemp "$env:TEMP\blk-pytest"
 ```
 
-用 `cmd /c` 重定向是为了按原字节写出（PowerShell 管道会改换行和编码），写完 `git hash-object _src\res\version.json` 应为 `be7df643153350027ed930edc33a75aa577fc5d0`。`_src` 是迁移分支 `048993fca` 的 `app/`、`tests/`、`pyproject.toml`、`uv.lock` 导出（只读素材，不进版本库）。宿主解释器放在别处时用环境变量 `MAAFW_EQ_HOST_PYTHON` 指定。不带参数在仓库根跑 `python -m pytest` 会按 `pytest.ini` 收三处测试（两个包的 `tests` 和根 `tests`）。
+用 `cmd /c` 重定向是为了按原字节写出（PowerShell 管道会改换行和编码），写完 `git hash-object _src\res\version.json` 应为 `be7df643153350027ed930edc33a75aa577fc5d0`。`_src` 是迁移分支 `048993fca` 的 `app/`、`tests/`、`pyproject.toml`、`uv.lock` 导出（只读素材，不进版本库）。宿主解释器放在别处时用环境变量 `MAAFW_EQ_HOST_PYTHON` 指定。不带参数在仓库根跑 `python -m pytest` 会按 `pytest.ini` 收公共库测试和根目录测试。
 
 ## 打包
 
@@ -65,7 +64,7 @@ cmd /c "git -C D:\MAS\code\main show 048993fca:res/version.json > _src\res\versi
 uv venv "$env:TEMP\blk-wheels" --python 3.12
 uv pip install --python "$env:TEMP\blk-wheels\Scripts\python.exe" (Get-ChildItem dist\*.whl).FullName pytest
 Push-Location $env:TEMP
-& "$env:TEMP\blk-wheels\Scripts\python.exe" -m pytest D:\MAS\code\blocks\packages\auto-mas-maafw-native\tests D:\MAS\code\blocks\packages\auto-mas-maafw-interface\tests -q -p no:cacheprovider --rootdir $env:TEMP --basetemp "$env:TEMP\blk-pytest"
+& "$env:TEMP\blk-wheels\Scripts\python.exe" -m pytest D:\MAS\code\blocks\packages\auto-mas-maafw-interface\tests -q -p no:cacheprovider --rootdir $env:TEMP --basetemp "$env:TEMP\blk-pytest"
 Pop-Location
 ```
 

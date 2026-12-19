@@ -2,19 +2,7 @@
 #   Copyright © 2025-2026 AUTO-MAS Team
 #   SPDX-License-Identifier: AGPL-3.0-or-later
 
-"""项目（``maafw.project.v1.*``，37 个）与项目更新（``maafw.project_update.v1.*``，13 个）服务的请求契约。
-
-口径见 MFW 服务化实施方案 §2.2、§3.3（细节照同目录 ``契约-maafw_project_update.md``）：
-
-- 请求是只含 JSON 值的字典，路径一律字符串，时刻一律 ISO 8601 字符串；
-- 多出来的键忽略（``extra="ignore"``，顶层与嵌套都是）：专项共用库升级后多带的可选字段，旧提供方
-  照旧受理；服务层只按键名记一条 debug，不记值；
-- 缺必填字段、类型不对回 ``invalid_request``：message 只带出错字段的路径，``detail.errors`` 只放
-  ``loc`` 与 ``type``——请求里有托管级代理（可能带账号密码）与 Mirror 酱 CDK，pydantic 的
-  ``errors()`` / ``json()`` 带输入原值，``hide_input_in_errors`` 只管 ``str(exc)``。
-
-本模块只依赖 pydantic，不导入宿主、SDK 与本包别的模块：专项共用库的同仓测试要导入它核对请求字典的键。
-"""
+"""项目与更新操作的请求载荷。宿主入口沿用 v1，专项入口由 v2 适配后校验。"""
 
 from __future__ import annotations
 
@@ -62,19 +50,6 @@ class ManagedRecordPayload(_Request):
     running: bool = False
 
 
-class EmptyRequest(_Request):
-    """``version``：不收参数。"""
-
-
-class OwnerRegisterRequest(_Request):
-    name: str
-    prefix: str
-
-
-class OwnerUnregisterRequest(_Request):
-    name: str
-
-
 class ScriptRequest(_Request):
     """``managed_find`` / ``get_icon`` / ``project_peek`` / ``run_reserve``：只带托管 id。"""
 
@@ -100,13 +75,6 @@ class ProjectContextRequest(_Request):
     with_view_import_check: bool = False
 
 
-class RunReleaseRequest(_Request):
-    key: str
-    #: 修复作业的句柄：还在跑时把释放挂到它完成上。
-    after_job: str | None = None
-    on_job_error: Literal["keep", "release"] = "release"
-
-
 class OpenStartRequest(_Request):
     script_id: str
     owner: str
@@ -114,12 +82,6 @@ class OpenStartRequest(_Request):
     script_name: str = ""
     #: 这一轮开始的时刻（ISO 8601）；提供方还原成秒数交给会话，缺省 0（同旧请求的缺省）。
     round_started_at: datetime | None = None
-
-
-class HandleRequest(_Request):
-    """``open_release``：只带句柄。"""
-
-    handle: str
 
 
 class ConfirmStartRequest(_Request):
@@ -178,35 +140,13 @@ class UpdateStartRequest(_Request):
 
 
 class ProjectJobRequest(_Request):
-    """``prefetch_start`` / ``discover_start``。"""
+    """``discover_start``。"""
 
     script_id: str
     owner: str = ""
     record: ManagedRecordPayload
 
 
-class PrefetchDiscardRequest(_Request):
-    token: str
-
-
-class PollRequest(_Request):
-    handle: str
-    cursor: int = 0
-    wait: float = 0.0
-    limit: int | None = None
-
-
-class StopRequest(_Request):
-    handle: str
-    #: 只有 ``open`` / ``confirm`` / ``update`` 认；缺省 ``cancelled``。
-    reason: Literal["cancelled", "stop_requested"] | None = None
-
-
-class CloseRequest(_Request):
-    handle: str
-
-
-#: 有句柄的族：``(服务名前缀, 族) → 请求模型``。
 HANDLE_FAMILIES: dict[tuple[str, str], type[_Request]] = {
     (PROJECT, "open"): OpenStartRequest,
     (PROJECT, "confirm"): ConfirmStartRequest,
@@ -216,7 +156,6 @@ HANDLE_FAMILIES: dict[tuple[str, str], type[_Request]] = {
     (PROJECT, "script_cloned"): ScriptClonedStartRequest,
     (PROJECT, "script_removed"): ScriptRemovedStartRequest,
     (PROJECT_UPDATE, "update"): UpdateStartRequest,
-    (PROJECT_UPDATE, "prefetch"): ProjectJobRequest,
     (PROJECT_UPDATE, "discover"): ProjectJobRequest,
 }
 #: 没有取消点、不登记 ``_stop`` 的族（实施方案 §3.0）。
@@ -226,9 +165,6 @@ NO_STOP_FAMILIES = frozenset(
 
 #: 服务名（``<前缀>.<操作>``）→ 请求模型。
 REQUEST_MODELS: dict[str, type[_Request]] = {
-    f"{PROJECT}.version": EmptyRequest,
-    f"{PROJECT}.owner_register": OwnerRegisterRequest,
-    f"{PROJECT}.owner_unregister": OwnerUnregisterRequest,
     f"{PROJECT}.managed_find": ScriptRequest,
     f"{PROJECT}.list_embedded_sources": EmbeddedSourcesRequest,
     f"{PROJECT}.clone_embedded": EmbeddedCloneRequest,
@@ -237,28 +173,39 @@ REQUEST_MODELS: dict[str, type[_Request]] = {
     f"{PROJECT}.project_context": ProjectContextRequest,
     f"{PROJECT}.project_peek": ScriptRequest,
     f"{PROJECT}.run_reserve": ScriptRequest,
-    f"{PROJECT}.run_release": RunReleaseRequest,
-    f"{PROJECT}.open_release": HandleRequest,
-    f"{PROJECT_UPDATE}.prefetch_discard": PrefetchDiscardRequest,
 }
 for (_prefix, _family), _model in HANDLE_FAMILIES.items():
     REQUEST_MODELS[f"{_prefix}.{_family}_start"] = _model
-    REQUEST_MODELS[f"{_prefix}.{_family}_poll"] = PollRequest
-    if _family not in NO_STOP_FAMILIES:
-        REQUEST_MODELS[f"{_prefix}.{_family}_stop"] = StopRequest
-    REQUEST_MODELS[f"{_prefix}.{_family}_close"] = CloseRequest
 del _prefix, _family, _model
 
 #: 本插件提供的全部按操作拆分服务名。
-SERVICE_NAMES: tuple[str, ...] = tuple(REQUEST_MODELS)
-
-
-def method_name(service: str) -> str:
-    """服务名 → 插件上的方法名：``maafw.project.v1.open_start`` → ``project_open_start``，
-    ``maafw.project_update.v1.update_start`` → ``project_update_update_start``。"""
-
-    prefix, _, op = service.rpartition(".")
-    return ("project_update_" if prefix == PROJECT_UPDATE else "project_") + op
+SERVICE_NAMES: tuple[str, ...] = (
+    "maafw.project.v1.get_icon",
+    "maafw.project.v1.list_embedded_sources",
+    "maafw.project.v1.clone_embedded",
+    "maafw.project.v1.reimport",
+    "maafw.project.v2.find",
+    "maafw.project.v2.peek",
+    "maafw.project.v2.context",
+    "maafw.project.v2.open",
+    "maafw.project.v2.reserve",
+    "maafw.project.v2.release",
+    "maafw.project.v2.ensure_view",
+    "maafw.project.v2.cloned",
+    "maafw.project.v2.removed",
+    "maafw.project.v2.confirm",
+    "maafw.project.v2.repair",
+    "maafw.project.v2.finish",
+    "maafw.update.v2.discover",
+    "maafw.update.v2.apply",
+    "maafw.runtime.v2.check",
+    "maafw.run.v2.pretask",
+    "maafw.run.v2.plan",
+    "maafw.run.v2.finish",
+    "maafw.job.v2.poll",
+    "maafw.job.v2.stop",
+    "maafw.job.v2.close",
+)
 
 
 def _nested_model(annotation: Any) -> type[BaseModel] | None:
@@ -355,7 +302,6 @@ __all__ = [
     "ManagedRecordPayload",
     "error_entries",
     "invalid_request",
-    "method_name",
     "parse_request",
     "record_dict",
     "unknown_keys",

@@ -4,7 +4,7 @@ import json
 from datetime import UTC, datetime, timedelta
 
 import pytest
-from maafw_adapter_kit.account_tags import account_tags
+from maafw_interface.host.account_tags import account_tags
 
 DAY_START = datetime(2026, 12, 11, 20, tzinfo=UTC)
 
