@@ -834,6 +834,11 @@ def _installed_maafw_version(venv_path: Path) -> str | None:
             version = match.name[len("maafw-") : -len(".dist-info")]
             if version:
                 return version
+    # 没有安装记录、只有 maa/（MAA_bbb 用户副本的自带解释器）：读 maa/bin 那份原生库。
+    for root in roots:
+        bin_dir = root / "maa" / "bin"
+        if bin_dir.is_dir():
+            return read_runtime_maafw_version(bin_dir)
     return None
 
 
