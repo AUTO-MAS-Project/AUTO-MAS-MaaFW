@@ -56,6 +56,32 @@ def test_binding_without_dist_info_is_repinned(
     assert installs == [["maafw==6.0.0"]]
 
 
+def test_install_missing_still_installs_when_maa_bin_matches_native(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """补装路径（健康检查报缺模块）照旧按「没装」补装：maa/ 在但导不进来，同版本也要重装。"""
+
+    _native(project / "runtimes" / "win-x64", "5.14.3")
+    site = project / "python" / "Lib" / "site-packages"
+    installs: list[list[str]] = []
+
+    def fake_pip(_python: str, packages: list[str], **_kwargs: object):
+        installs.append(packages)
+        (site / "maafw-5.14.3.dist-info").mkdir()
+        return True, ""
+
+    monkeypatch.setattr(agent_env, "_pip_install", fake_pip)
+
+    assert agent_env._repin_project_python_binding(
+        str(project / "python" / "python.exe"),
+        project,
+        {},
+        lambda _message: None,
+        install_missing=True,
+    )
+    assert installs == [["maafw==5.14.3"]]
+
+
 def test_binding_without_dist_info_matching_native_is_left_alone(
     project: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
