@@ -12,8 +12,8 @@ from maafw_interface.runner.models import (
     MaaFWRunPlan,
     MaaFWTaskRunPlan,
 )
-from maafw_runner.core.runner import runner as runner_module
-from maafw_runner.core.runner.runner import MaaFWRunner
+from maafw_project_update.execution.core.runner import runner as runner_module
+from maafw_project_update.execution.core.runner.runner import MaaFWRunner
 
 
 def _action_notifications(

@@ -3,7 +3,7 @@
 import asyncio
 
 import pytest
-from maafw_adapter_kit.services import (
+from maafw_interface.host.services import (
     PROJECT_CONFIRM,
     PROJECT_UPDATE_UPDATE,
     ServiceClient,
@@ -20,16 +20,16 @@ def test_cancel_waits_for_project_operation_to_exit(family):
         sequence = []
 
         async def start(_request):
-            return {"ok": True, "handle": "operation"}
+            return {"ok": True, "job_id": "operation", "can_stop": True}
 
         async def stop(request):
-            assert request["handle"] == "operation"
+            assert request["job_id"] == "operation"
             sequence.append("stop")
             stopping.set()
             return {"ok": True}
 
         async def poll(request):
-            assert request["handle"] == "operation"
+            assert request["job_id"] == "operation"
             if stopping.is_set():
                 repeated.set()
             running.set()
@@ -38,14 +38,16 @@ def test_cancel_waits_for_project_operation_to_exit(family):
             return {"ok": True, "done": True, "result": {"ok": True}}
 
         async def close(request):
-            assert request["handle"] == "operation"
+            assert request["job_id"] == "operation"
             sequence.append("close")
             return {"ok": True}
 
         class Provider:
             def require(self, name):
-                prefix, operation = name.rsplit("_", 1)
-                assert prefix == family
+                if name == family:
+                    return start
+                prefix, operation = name.rsplit(".", 1)
+                assert prefix == "maafw.job.v2"
                 return {"start": start, "stop": stop, "poll": poll, "close": close}[
                     operation
                 ]

@@ -109,3 +109,45 @@ def test_interpreter_inside_agent_code_dir_is_never_dropped(tmp_path: Path) -> N
 
     assert "agent" not in dirs
     assert not any(rel.startswith("agent/") for rel in orphans)
+
+
+@pytest.mark.parametrize("layout", ["pyw", "pretask", "mixed_agents", "missing_entry"])
+def test_keep_python_when_any_consumer_still_needs_it(tmp_path: Path, layout: str):
+    executable = "./python/python.exe"
+    old, new = tmp_path / "old", tmp_path / "new"
+    for root in (old, new):
+        _project(root, child_exec=executable, with_python=root == old)
+        interface = root / "interface.json"
+        data = json.loads(interface.read_text(encoding="utf-8"))
+        if layout == "pretask":
+            data["pretask"] = [
+                {"name": "Optional", "exec": executable, "args": ["./agent/main.py"]}
+            ]
+        else:
+            entry = root / "agent/main.py"
+            entry.rename(entry.with_name("first.py"))
+            data["agent"]["child_args"] = ["./agent/first.py"]
+            if layout == "missing_entry":
+                data["agent"]["child_args"] = ["./agent/missing.py"]
+            else:
+                entry.with_name("second.pyw").touch()
+                pyw = {"child_exec": executable, "child_args": ["./agent/second.pyw"]}
+                data["agent"] = (
+                    [data["agent"], pyw] if layout == "mixed_agents" else pyw
+                )
+        interface.write_text(json.dumps(data), encoding="utf-8")
+    files = [f.relative_to(new).as_posix() for f in new.rglob("*") if f.is_file()]
+    rules = package_projection_rules(new, old)
+    assert "python" not in package_takeover_dirs(rules, files)
+
+
+def test_partial_runtime_does_not_remove_required_executable(tmp_path: Path):
+    old, new = tmp_path / "old", tmp_path / "new"
+    _project(old, child_exec="./python/python.exe", with_python=True)
+    files = _project(new, child_exec="./python/python.exe", with_python=False)
+    (new / "python").mkdir(exist_ok=True)
+    (new / "python/python312.dll").touch()
+    rules = package_projection_rules(new, old)
+    assert "python" not in package_takeover_dirs(
+        rules, [*files, "python/python312.dll"]
+    )

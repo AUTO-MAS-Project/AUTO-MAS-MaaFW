@@ -224,8 +224,8 @@ def build_maafw_run_plan(
     if _all_explicit_common_tasks_skipped(task_snapshot):
         raise MaaFWRunPlanError(ALL_TASKS_SKIPPED_MESSAGE)
     resolved_base_dir = Path(base_dir).resolve()
-    controller = _select_controller(interface, controller_name)
-    resource = _select_resource(interface, resource_name, controller)
+    controller = select_controller(interface, controller_name)
+    resource = select_resource(interface, resource_name, controller)
     (
         selected_task_ids,
         selected_task_options,
@@ -429,7 +429,7 @@ def build_maafw_run_plan(
         raise MaaFWRunPlanError(NO_RUNNABLE_TASKS_MESSAGE)
 
     pretask_warnings: list[str] = []
-    pretask_plans = _build_pretask_plans(
+    pretask_plans = build_pretask_plans(
         resolved_base_dir,
         interface,
         controller,
@@ -838,7 +838,7 @@ def _coerce_interface(
     return MaaFWInterface.model_validate(interface_model)
 
 
-def _select_controller(
+def select_controller(
     interface_model: MaaFWInterface,
     controller_name: str | None,
 ) -> MaaFWController:
@@ -905,7 +905,7 @@ def _ensure_direct_controller(controller: MaaFWController) -> None:
     )
 
 
-def _select_resource(
+def select_resource(
     interface_model: MaaFWInterface,
     resource_name: str | None,
     controller: MaaFWController,
@@ -1241,7 +1241,7 @@ def _check_task_compatible(
     return True, ""
 
 
-def _build_pretask_plans(
+def build_pretask_plans(
     base_dir: Path,
     interface_model: MaaFWInterface,
     controller: MaaFWController,

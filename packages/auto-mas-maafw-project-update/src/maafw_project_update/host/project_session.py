@@ -432,7 +432,7 @@ async def _runtime_pool_route_async():
 async def _previous_maafw_version(project_path: Path) -> str | None:
     """项目此刻钉定的 maafw 精确版本（原生库识别库，与 agent 环境回收比对的是同一份）。"""
 
-    from maafw_native.requirement import project_exact_maafw_version
+    from maafw_interface.native.requirement import project_exact_maafw_version
 
     return await asyncio.to_thread(project_exact_maafw_version, project_path)
 
@@ -635,16 +635,15 @@ async def discover_prefetch(request: MaaFWProjectRequest) -> list[DownloadReques
         proxy=proxy,
         prefer_full_package=True,
     )
-    if (
-        discovery is None
-        or discovery.candidate is None
-        or not discovery.candidate.download_url
-    ):
+    if discovery is None or discovery.candidate is None:
         return []
     candidate = discovery.candidate
+    if not candidate.download_url or not candidate.prefetch_key:
+        return []
     return [
         DownloadRequest(
             url=candidate.download_url,
+            key=candidate.prefetch_key,
             rid=candidate.artifact_id or None,
             content_hash=candidate.sha256 or None,
             downloader="builtin" if candidate.source.lower() == "mirrorchyan" else None,

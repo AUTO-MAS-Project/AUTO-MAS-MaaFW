@@ -5,20 +5,13 @@ import threading
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
-
-from auto_mas_core.host.utils import get_logger
+from secrets import token_hex
 
 from maafw_project_update.core.path_key import resolved_path_str
+from maafw_project_update.core.project_update.state import DurableFileLock, project_lock
 
-# 账号运行交回预约时的告警沿用任务类的 logger 名（原先就在 runner_task 里记；现由项目服务
-# ``run_release`` 取用）
-_logger = get_logger("MaaFW 插件自动代理")
-
-# 用户点停止后，等核对 / 清理线程收尾的上限：到点就不等了，预约交给它完成后再放。交回预约已搬到
-# 专项共用库（``maafw_adapter_kit.services.release_run_reservation``），那边的同名常量照这个值。
-RELEASE_CHECK_CANCEL_GRACE_SECONDS = 30.0
-
-_ACTIVE_PROJECT_PATHS: set[str] = set()
+_ACTIVE_PROJECT_PATHS: dict[str, DurableFileLock] = {}
+_RESERVATIONS: dict[str, str] = {}
 _ACTIVE_PROJECT_PATHS_LOCK = threading.Lock()
 
 
@@ -33,20 +26,7 @@ def normalize_project_path(path: str | Path) -> str:
 
 
 async def try_reserve_project_path(path: str | Path) -> str | None:
-    """Reserve a project directory without blocking the event loop.
-
-    The critical section only mutates an in-memory set, so a process-wide
-    threading lock also keeps separate event loops/worker threads consistent.
-    Callers deliberately fail fast instead of waiting: AUTO-MAS already skips a
-    second MaaFW run for the same external directory.
-    """
-
-    key = normalize_project_path(path)
-    with _ACTIVE_PROJECT_PATHS_LOCK:
-        if key in _ACTIVE_PROJECT_PATHS:
-            return None
-        _ACTIVE_PROJECT_PATHS.add(key)
-    return key
+    return try_reserve_project_path_sync(path)
 
 
 async def release_project_path(key: str | None) -> None:
@@ -54,21 +34,29 @@ async def release_project_path(key: str | None) -> None:
 
 
 def try_reserve_project_path_sync(path: str | Path) -> str | None:
-    """同一张表的同步版：给已经在工作线程里跑的服务层代码用（它拿不到事件循环）。"""
-
+    """同线程中的不同协程也必须分别预约。跨进程由相同视图的文件锁仲裁。"""
     key = normalize_project_path(path)
     with _ACTIVE_PROJECT_PATHS_LOCK:
         if key in _ACTIVE_PROJECT_PATHS:
             return None
-        _ACTIVE_PROJECT_PATHS.add(key)
-    return key
+        lock = project_lock(Path(path), timeout=0)
+        try:
+            lock.acquire()
+        except TimeoutError:
+            return None
+        reservation_id = token_hex(16)
+        _ACTIVE_PROJECT_PATHS[key] = lock
+        _RESERVATIONS[reservation_id] = key
+        return reservation_id
 
 
 def release_project_path_sync(key: str | None) -> None:
     if not key:
         return
     with _ACTIVE_PROJECT_PATHS_LOCK:
-        _ACTIVE_PROJECT_PATHS.discard(key)
+        path = _RESERVATIONS.pop(key, None)
+        if path is not None:
+            _ACTIVE_PROJECT_PATHS.pop(path).release()
 
 
 # 正在更新的视图（计数：手动更新整段标一次，里面的 run_view_update 再标一次）。

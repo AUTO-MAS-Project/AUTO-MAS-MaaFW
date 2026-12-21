@@ -37,7 +37,7 @@ RUNNER_MOVED = (
 )
 # 整个模块（或整个包）随库搬走：宿主模块前缀 → 库模块前缀
 MOVED = {
-    f"{CORE}.native": "maafw_native",
+    f"{CORE}.native": "maafw_interface.native",
     f"{CORE}.interface": "maafw_interface.interface",
     f"{CORE}.log_redact": "maafw_interface.log_redact",
     **{f"{RUNNER}.{name}": f"maafw_interface.runner.{name}" for name in RUNNER_MOVED},

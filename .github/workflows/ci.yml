@@ -14,7 +14,7 @@ concurrency:
 
 jobs:
   build:
-    name: 六个包全部构建并校验
+    name: 两个包全部构建并校验
     runs-on: ubuntu-latest
     outputs:
       wheel_artifact_id: ${{ steps.distributions.outputs.artifact-id }}
@@ -30,7 +30,7 @@ jobs:
       - name: 校验包元数据
         run: python -m twine check --strict dist/*
       - name: wheel 里不带测试
-        # 两块库的 sdist 按惯例带着它们已提交的测试，只查 wheel
+        # 公共库的 sdist 按惯例带着它们已提交的测试，只查 wheel
         run: |
           python - <<'PY'
           from pathlib import Path
@@ -43,8 +43,7 @@ jobs:
                   raise SystemExit(f"{path.name} 带了测试文件：{bad[:5]}")
           PY
       - name: 不碰宿主的部分能单独导入
-        # 插件类与 host/ 下的模块要 SDK，SDK 自己要宿主，这里只查两块库、worker 侧的 core/
-        # 和专项共用库（它把 SDK 与项目更新都放在函数体内取）
+        # 插件类与 host/ 下的模块要 SDK，SDK 自己要宿主，这里只查公共库和 Worker 核心模块
         run: |
           python -m venv .smoke
           .smoke/bin/python -m pip install --no-deps dist/*.whl
@@ -53,8 +52,8 @@ jobs:
             psutil packaging numpy strenum maaagentbinary "maafw==5.16.1"
           cd "$RUNNER_TEMP"
           "$GITHUB_WORKSPACE/.smoke/bin/python" -I "$GITHUB_WORKSPACE/scripts/smoke_import.py" \
-            maafw_interface maafw_native maafw_agent_env.core maafw_runner.core maafw_adapter_kit
-      # 两块库的单元测试要用真实的 MaaFramework 项目当夹具，CI 上没有，只在本地跑。
+            maafw_interface maafw_project_update.execution.core maafw_project_update.environment.core
+      # 公共库部分测试要用真实的 MaaFramework 项目当夹具，CI 上没有，只在本地跑。
       - id: distributions
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
@@ -73,5 +72,5 @@ jobs:
     uses: ./.github/workflows/check-wheels.yml
     with:
       wheel_artifact_id: ${{ needs.build.outputs.wheel_artifact_id }}
-      expected_wheels: 6
+      expected_wheels: 2
       enforcement: shadow

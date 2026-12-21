@@ -29,7 +29,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from auto_mas_core.host.utils import get_logger
 from maafw_interface.log_redact import mask_home_path
+
 from maafw_project_update.core.project_update.state import redact_text
 from maafw_project_update.host import owners
 from maafw_project_update.host.embedded_project import (
@@ -43,7 +45,6 @@ from maafw_project_update.host.project_path import (
     release_project_path,
     try_reserve_project_path,
 )
-from auto_mas_core.host.utils import get_logger
 
 # 这些日志原先由 API 层记录，模块名沿用「托管管理 API」：搬家不改日志上的模块名。
 logger = get_logger("托管管理 API")

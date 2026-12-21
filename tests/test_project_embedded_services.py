@@ -1,7 +1,8 @@
 """用宿主 SDK 验证项目更新插件登记的副本服务及其 HTTP 负载。"""
 
+import asyncio
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, call
+from unittest.mock import AsyncMock, Mock, call
 
 import pytest
 
@@ -106,7 +107,9 @@ async def test_get_icon_returns_project_icon_path(monkeypatch, services, tmp_pat
 
 
 @pytest.mark.asyncio
-async def test_get_icon_returns_not_found_without_reason(monkeypatch, services, tmp_path):
+async def test_get_icon_returns_not_found_without_reason(
+    monkeypatch, services, tmp_path
+):
     path = tmp_path / "project" / "missing.png"
     handler = AsyncMock(side_effect=FileNotFoundError(f"图标文件不存在: {path}"))
     monkeypatch.setattr(interface, "maafw_script_icon_file", handler)
@@ -219,3 +222,29 @@ async def test_embedded_services_validate_input(services, service, request_data,
     assert result["ok"] is False
     assert result["code"] == "invalid_request"
     assert field in result["message"]
+
+
+@pytest.mark.asyncio
+async def test_reconcile_uses_owner_loop_and_honors_full_group(monkeypatch):
+    from maafw_project_update.host import live_projects as live
+
+    loop = asyncio.get_running_loop()
+    spawn = Mock(return_value=None)
+    factory = AsyncMock()
+    warning = Mock()
+    monkeypatch.setattr(live.service_slot, "loop", lambda: loop)
+    monkeypatch.setattr(live.service_slot, "spawner", lambda: spawn)
+    monkeypatch.setattr(live, "logger", SimpleNamespace(warning=warning))
+
+    await asyncio.to_thread(live._spawn_background, factory, name="test")
+    await asyncio.sleep(0)
+    spawn.assert_called_once_with(factory)
+    assert "已满" in warning.call_args.args[0]
+    factory.assert_not_called()
+
+    live._spawn_background(factory, name="old")
+    replacement = Mock()
+    monkeypatch.setattr(live.service_slot, "spawner", lambda: replacement)
+    await asyncio.sleep(0)
+    spawn.assert_called_once()
+    replacement.assert_not_called()

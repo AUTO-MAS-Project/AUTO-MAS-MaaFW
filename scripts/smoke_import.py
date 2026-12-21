@@ -1,15 +1,4 @@
-"""逐个导入指定包下的全部模块，并确认没有带出宿主（``app``）和 SDK（``auto_mas_core``）。
-
-用法::
-
-    python -I scripts/smoke_import.py maafw_interface maafw_native maafw_agent_env.core maafw_runner.core
-
-只给不碰宿主的部分：两块库、旧版 worker 兼容入口 ``maafw_agent_env.core``、
-``maafw_runner.core`` 和专项共用库。插件类和 ``host`` 下的模块在导入期就要 SDK，而 SDK 自己要宿主，
-离开宿主导入不了，不在这里查。
-
-用 ``-I`` 跑，免得把仓库根或当前目录里的源码当成已安装的包。
-"""
+"""离开宿主导入普通库和 worker 运行模块，宿主专用子模块由插件合规检查验证。"""
 
 from __future__ import annotations
 
@@ -27,7 +16,10 @@ def _walk(root: str) -> list[str]:
     path = getattr(module, "__path__", None)
     if path is not None:
         names.extend(
-            info.name for info in pkgutil.walk_packages(path, prefix=root + ".")
+            info.name
+            for info in pkgutil.walk_packages(path, prefix=root + ".")
+            if info.name != "maafw_interface.host"
+            and not info.name.startswith("maafw_interface.host.")
         )
     return names
 

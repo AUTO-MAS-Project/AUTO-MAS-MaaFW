@@ -18,8 +18,9 @@ import time
 from collections.abc import Callable
 from pathlib import Path
 
-from maafw_project_update.host import owners
 from auto_mas_core.host.utils import get_logger
+
+from maafw_project_update.host import owners
 
 logger = get_logger("MFW 维护")
 
@@ -144,10 +145,10 @@ class MaaFWMaintenanceService:
         放在清副本之后：副本删掉以后它引用的 venv 才会变成无人引用。
         """
 
+        from maafw_project_update.host import agent_env_client
         from maafw_project_update.host.embedded_project import (
             resolve_maafw_project_root,
         )
-        from maafw_project_update.host import agent_env_client
         from maafw_project_update.host.live_projects import keep_view_paths
 
         # 隔离 venv 根在不在、回收本身都归 agent 环境（``storage_info`` / ``reconcile`` 服务）。
@@ -192,13 +193,12 @@ class MaaFWMaintenanceService:
         整轮不删：那个属主名下、项目在来源目录的托管这里看不见。
         """
 
+        from maafw_project_update.host import agent_env_client
         from maafw_project_update.host.embedded_project import embedded_projects_root
         from maafw_project_update.host.live_projects import (
             classify_views,
             keep_project_paths,
         )
-
-        from maafw_project_update.host import agent_env_client
 
         if not self._scripts_loaded_intact():
             return

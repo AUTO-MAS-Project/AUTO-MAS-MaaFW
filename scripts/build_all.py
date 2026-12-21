@@ -1,9 +1,9 @@
-"""构建仓库里六个包的 wheel 和 sdist。
+"""构建仓库里两个包的 wheel 和 sdist。
 
 用法::
 
-    python scripts/build_all.py                       # 六个包都打到 dist/
-    python scripts/build_all.py auto-mas-maafw-runner --outdir dist/runner   # 只打指定的包
+    python scripts/build_all.py                       # 两个包都打到 dist/
+    python scripts/build_all.py auto-mas-maafw-project-update --outdir dist/service   # 只打指定的包
 
 不带 ``--wheel`` / ``--sdist``：``python -m build`` 先打 sdist，再从解开的 sdist 打 wheel。
 同时给这两个参数时 wheel 直接从源码目录打，setuptools 会沿用包目录下残留的 ``build/lib``，
@@ -22,14 +22,10 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 DIST = ROOT / "dist"
-# 按依赖顺序：两块库在前，agent 环境在运行和项目更新之前，专项共用库依赖项目更新、排最后
+# 先构建公共库，再构建基础服务。
 PACKAGES = (
-    "auto-mas-maafw-native",
     "auto-mas-maafw-interface",
-    "auto-mas-maafw-agent-env",
-    "auto-mas-maafw-runner",
     "auto-mas-maafw-project-update",
-    "auto-mas-maafw-adapter-kit",
 )
 
 
@@ -49,7 +45,9 @@ def main() -> None:
     names = args.packages or list(PACKAGES)
     unknown = [name for name in names if name not in PACKAGES]
     if unknown:
-        raise SystemExit(f"不认识的包：{', '.join(unknown)}；可选：{', '.join(PACKAGES)}")
+        raise SystemExit(
+            f"不认识的包：{', '.join(unknown)}；可选：{', '.join(PACKAGES)}"
+        )
 
     outdir: Path = args.outdir if args.outdir.is_absolute() else ROOT / args.outdir
     outdir.mkdir(parents=True, exist_ok=True)

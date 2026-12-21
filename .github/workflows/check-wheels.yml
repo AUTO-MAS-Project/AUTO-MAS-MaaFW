@@ -41,8 +41,8 @@ permissions:
 
 env:
   BATCH: ${{ inputs.wheel_artifact_id }}
-  HOST_SHA: 64d2ac5ad6983a622f608656f772f6e47ca514be
-  TARGET_SDK: 5.10.0b2.dev5
+  HOST_SHA: d6f9081c65c328d40a15d566289eab0806d1d490
+  TARGET_SDK: 5.10.0b2.dev6
   EXPECTED: ${{ inputs.expected_wheels }}
   MODE: ${{ inputs.enforcement || 'shadow' }}
 
@@ -176,7 +176,7 @@ jobs:
           if not files or len(files) != expected or len(hashes) != expected:
               raise SystemExit("发行 wheel 缺失、重复或数量不符")
           verified = set()
-          libraries = {"auto-mas-maafw-interface", "auto-mas-maafw-native", "auto-mas-maafw-adapter-kit"}
+          libraries = {"auto-mas-maafw-interface"}
           for runner, system in [("ubuntu-latest", "linux"), ("windows-latest", "windows")]:
               # 仅重跑一个平台时，另一份成功报告仍属于上一次尝试。只取同一构建 ID
               # 下各平台最新报告，不能在最新报告失败或损坏时退回旧报告。
@@ -215,7 +215,7 @@ jobs:
               name = re.sub(r"[-_.]+", "-", fields["Name"]).lower()
               requirements = [r for r in fields.get_all("Requires-Dist", [])
                               if re.match(r"(?i)^auto[-_.]+mas[-_.]+core\b", r)]
-              if requirements or name not in {"auto-mas-maafw-interface", "auto-mas-maafw-native"}:
+              if requirements or name not in {"auto-mas-maafw-interface"}:
                   if len(requirements) != 1 or not re.fullmatch(
                           rf"(?i)auto[-_.]+mas[-_.]+core\s*==\s*{re.escape(sdk)}", requirements[0]):
                       raise SystemExit(f"{wheel.name} 未精确锁定 auto-mas-core=={sdk}")

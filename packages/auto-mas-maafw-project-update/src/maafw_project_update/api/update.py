@@ -263,7 +263,7 @@ async def _heal_projection(
     """手动检查更新前，旧投影规则建的载荷按当前规则补齐一次（与运行前同一条路，同组只查
     一次）。运行中、项目被占用或同项目正在更新时这次不查；失败只记日志，不影响检查。"""
 
-    from maafw_native.architecture import (
+    from maafw_interface.native.architecture import (
         SUPPORTED_ARCHITECTURE,
         host_architecture,
     )
@@ -698,7 +698,7 @@ async def _run_apply(req: _UpdateRequest) -> tuple[Any, str | None] | MaaFWApiRe
     其余异常原样抛出，由 :func:`_apply_project_update` 映射成 HTTP 错误。
     """
 
-    from maafw_native.requirement import project_exact_maafw_version
+    from maafw_interface.native.requirement import project_exact_maafw_version
 
     from maafw_project_update.host.env_confirm import (
         confirm_switched_environment,
@@ -892,7 +892,7 @@ async def query_mirror_cdk(script_id: str, cdk: str) -> MaaFWApiReply:
             from auto_mas_core.host.services_common_update import (
                 transport as _service_update_transport,
             )
-            from maafw_native.architecture import (
+            from maafw_interface.native.architecture import (
                 supported_architecture_target,
             )
 

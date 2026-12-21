@@ -4,8 +4,7 @@
 
 """新形属主（``maafw.owner.<专项>.v1.*``，每个方法一个服务名）在项目更新这一侧的适配器。
 
-宿主服务目录或旧版 ``maafw.project.v1.owner_register(name, prefix)`` 提供属主名和服务名前缀。这里把前缀
-包装成项目服务使用的属主入口，``owners.py`` 以下的代码不用改：
+仅从宿主当前服务目录发现属主和完整的服务前缀，再把前缀包装成项目服务使用的属主入口。
 
 - ``list_managed`` / ``read_managed`` / ``check_source_path``、``plan_rules``、``project_mismatch`` 是同步服务
   （项目更新在事件循环与工作线程上同步问属主），``lock_managed`` / ``unlock_managed`` / ``write_record`` 是
@@ -25,7 +24,7 @@ import inspect
 from collections.abc import Callable, Mapping
 from typing import Any
 
-from maafw_interface.service_calls import (
+from maafw_interface.host.service_calls import (
     REASON_NOT_REGISTERED,
     ServiceUnavailable,
     call_service,
@@ -95,8 +94,6 @@ class _ProjectMismatch:
 
 class ServiceOwnerEntry:
     """一个属主服务名前缀 ``prefix`` 的入口。"""
-
-    owner_protocol = owners.OWNER_PROTOCOL
 
     def __init__(self, name: str, prefix: str, services: Any) -> None:
         self.name = name

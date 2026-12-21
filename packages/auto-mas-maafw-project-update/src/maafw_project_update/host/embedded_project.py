@@ -62,13 +62,15 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Literal
 
+from auto_mas_core.host.utils import get_logger
 from maafw_interface.log_redact import mask_home_path
-from maafw_native.layout import (
+from maafw_interface.native.layout import (
     EMBEDDED_COPIES_DIR_PARTS,
     EMBEDDED_PAYLOADS_DIR_NAME,
     EMBEDDED_SWITCH_DIR_NAME,
     PROJECT_PYCACHE_DIR_NAME,
 )
+
 from maafw_project_update.core.project_update import payloads
 from maafw_project_update.core.project_update.apply import (
     project_state_dir_for,
@@ -101,7 +103,6 @@ from maafw_project_update.host.project_path import (
     release_project_path_sync,
     try_reserve_project_path_sync,
 )
-from auto_mas_core.host.utils import get_logger
 
 EMBEDDED_PROJECTS_DIR = Path(*EMBEDDED_COPIES_DIR_PARTS)
 logger = get_logger("MFW 内嵌")

@@ -76,7 +76,7 @@ from .transport import (
 )
 
 if TYPE_CHECKING:  # 导入 runtime_pool 会连带整个运行池包，选包时才导入
-    from maafw_native.architecture import ArchitectureTarget
+    from maafw_interface.native.architecture import ArchitectureTarget
 
 HTTP_HEADERS = {"User-Agent": "AutoMasGui"}
 
@@ -137,6 +137,14 @@ class MaaFWProjectUpdateCandidate:
     # 当前版本是项目发错的高主版本号，这次按权威源回到更低的版本（见
     # :func:`_is_misnumbered_current`）：登记时顶替组里那个发错的 latest。
     misnumbered_rollback: bool = False
+
+    @property
+    def prefetch_key(self) -> str | None:
+        """宿主按 key 交接文件。发行资产被替换后不能只靠相同 URL 复用。"""
+        if not self.download_url or not (self.artifact_id or self.sha256):
+            return None
+        identity = json.dumps([self.download_url, self.artifact_id, self.sha256])
+        return "maafw:" + hashlib.sha256(identity.encode()).hexdigest()
 
     @property
     def installable(self) -> bool:
@@ -371,7 +379,7 @@ def _host_update_target() -> ArchitectureTarget:
     报错，不悄悄按 x64 去下包。
     """
 
-    from maafw_native.architecture import (
+    from maafw_interface.native.architecture import (
         MaaFWUnsupportedArchitectureError,
         supported_architecture_target,
     )
@@ -469,7 +477,7 @@ def _payload_runtime_incomplete(payload: PayloadTarget) -> bool:
     """当前载荷里 runner 要用的 MaaFramework 原生库缺依赖、真加载也失败（判断不了算没坏）。"""
 
     try:
-        from maafw_native.project_runtime import (
+        from maafw_interface.native.project_runtime import (
             project_runtime_broken,
         )
 
@@ -1624,14 +1632,14 @@ async def apply_maafw_project_update(
     downloaded = None
     if range_entries is None:
         timer.start("下载")
+        key = candidate.prefetch_key
+        prefetched = download_paths.get(key) if key and download_paths else None
         try:
             downloaded = await download_resumable(
                 source=candidate.source,
                 version=target_version,
                 download_url=download_url,
-                prefetched_path=Path(download_paths[download_url])
-                if download_paths and download_url in download_paths
-                else None,
+                prefetched_path=Path(prefetched) if prefetched else None,
                 expected_sha256=candidate.sha256,
                 artifact_id=candidate.artifact_id,
                 cache_root=DEFAULT_CACHE_ROOT,

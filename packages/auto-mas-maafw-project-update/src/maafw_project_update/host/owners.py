@@ -8,11 +8,7 @@
 知道「哪些托管还在」「这个托管的来源、渠道、导入报告是什么」、要写回导入记录时，**只经各专项
 登记的属主入口**，不看托管的配置类、不靠继承关系判断家族，也不拿专项的配置对象。
 
-- **登记**：:func:`register_owner` 只记「属主名 → 取入口的办法」（一个不带参数的函数）。每次用
-  之前现取；取不到（返回 None、抛异常、``owner_protocol`` 不对）就当属主没登记，记一句 warning。
-  内置形态下三个专项各自登记一个（``maafw_adapter`` / ``m9a_adapter`` / ``mss_adapter``，见
-  ``app/task/MaaFW/owner_entry.py``），插件化以后取入口的办法换成按服务名
-  （``maafw.owner.<名字>.v1``）向插件管理器现取，调用方不用改。
+- 每次从宿主当前服务目录获取完整的属主操作，不能把未就绪的专项视作已删除。
 - **入口的调用只传普通数据**：``list_managed()`` → :class:`OwnerListing`（是否算数 + 名下全部托管的
   :class:`ManagedRecord`），``read_managed(uid)`` → :class:`ReadResult`，``check_source_path(uid, path)``
   → :class:`PathCheck`；写回 ``write_record(uid, patch, ticket=)`` → :class:`WriteResult`（patch 是
@@ -43,7 +39,6 @@ if TYPE_CHECKING:
 
 logger = get_logger("MFW 托管属主")
 
-OWNER_PROTOCOL = 1
 # 端点认不出托管时的原话（与原先按类型判断时一字不差）：已登记的属主都答上来了、没有一个认领。
 NOT_MAAFW_MESSAGE = "托管配置类型错误, 不是 MFW 类型"
 # 认不出托管、且有属主没答上来（一个属主都没登记、或登记了但服务此刻不在）：多半是专项插件没在运行。
@@ -324,46 +319,10 @@ class OwnerKeyError(KeyError):
 
 
 # ---------------------------------------------------------------------------
-# 登记表
+# 宿主服务目录
 # ---------------------------------------------------------------------------
 
-OwnerResolver = Callable[[], Any]
-
-_OWNERS: dict[str, OwnerResolver] = {}
 _loaded_signal: Callable[[], bool] | None = None
-
-
-def register_owner(name: str, *, resolve: OwnerResolver) -> None:
-    """登记一个属主：只记名字与取入口的办法。
-
-    同名再登记以新的为准：属主名就是专项插件 id，同一个 id 不会同时有两个活着的专项实例，表里留着
-    的旧登记只可能是上次注销没送达（比如连带重载时项目更新已在释放、注销被调用门拒了）。同名同参数
-    重复登记什么也不变。
-    """
-
-    existing = _OWNERS.get(name)
-    if existing is not None and existing is not resolve:
-        logger.info(f"托管属主 {name} 重新登记，以新的为准（旧登记是上次没注销掉的）")
-    _OWNERS[name] = resolve
-
-
-def unregister_owner(name: str) -> None:
-    _OWNERS.pop(name, None)
-
-
-def clear_owners(
-    *, only: Callable[[OwnerResolver], bool] | None = None
-) -> tuple[str, ...]:
-    """撤掉属主登记：全部，或取入口的办法被 ``only`` 认出来的那些；返回撤掉的属主名。
-
-    项目更新插件停用、退出与启用时只撤自己经 ``owner_register`` 服务登记的（不把上一代的登记带进
-    下一代），直接调 :func:`register_owner` 登记的留给登记方自己撤。
-    """
-
-    names = [name for name, resolve in _OWNERS.items() if only is None or only(resolve)]
-    for name in names:
-        del _OWNERS[name]
-    return tuple(names)
 
 
 def _published_owners() -> dict[str, str | None]:
@@ -408,8 +367,7 @@ def _published_owners() -> dict[str, str | None]:
 
 
 def registered_owners() -> tuple[str, ...]:
-    """兼容显式登记的旧属主，与宿主按生命周期发布的属主去重。"""
-    return tuple(dict.fromkeys((*_OWNERS, *_published_owners())))
+    return tuple(_published_owners())
 
 
 def set_loaded_signal(signal: Callable[[], bool] | None) -> None:
@@ -431,34 +389,16 @@ def managed_loaded() -> bool:
 
 
 def _provider(name: str) -> Any | None:
-    """现取属主入口；取不到就当属主没登记。"""
+    """按当前服务目录取入口，避免重载后继续调用旧实例。"""
+    from . import service_slot
+    from .owner_services import ServiceOwnerEntry
 
-    published = _published_owners()
-    if name in published:
-        from . import service_slot
-        from .owner_services import ServiceOwnerEntry
-
-        prefix = published[name]
-        resolver = service_slot.resolver()
-        if not prefix or resolver is None:
-            return None
-        entry = ServiceOwnerEntry(name, prefix, resolver)
-        return entry if entry.available() else None
-    resolve = _OWNERS.get(name)
-    if resolve is None:
+    prefix = _published_owners().get(name)
+    resolver = service_slot.resolver()
+    if not prefix or resolver is None:
         return None
-    try:
-        provider = resolve()
-    except Exception as exc:  # noqa: BLE001 - 属主取不到就当没登记
-        logger.warning(f"托管属主 {name} 的入口取不到，按属主未登记处理：{exc}")
-        return None
-    if provider is None:
-        logger.warning(f"托管属主 {name} 的入口不可用，按属主未登记处理")
-        return None
-    if getattr(provider, "owner_protocol", None) != OWNER_PROTOCOL:
-        logger.warning(f"托管属主 {name} 的入口协议不符，按属主未登记处理")
-        return None
-    return provider
+    entry = ServiceOwnerEntry(name, prefix, resolver)
+    return entry if entry.available() else None
 
 
 # ---------------------------------------------------------------------------
@@ -808,7 +748,6 @@ __all__ = [
     "ManagedShape",
     "NOT_MAAFW_MESSAGE",
     "NO_OWNER_MESSAGE",
-    "OWNER_PROTOCOL",
     "OwnerKeyError",
     "OwnerListing",
     "PathCheck",
@@ -817,7 +756,6 @@ __all__ = [
     "UNSET",
     "WriteResult",
     "check_source_path",
-    "clear_owners",
     "display_name",
     "find_managed",
     "group_members",
@@ -828,13 +766,11 @@ __all__ = [
     "owner_plan_rules",
     "owner_project_mismatch",
     "owner_project_mismatch_hook",
-    "register_owner",
     "registered_owners",
     "set_loaded_signal",
     "siblings",
     "snapshot",
     "unlock_managed",
-    "unregister_owner",
     "write_managed_record",
     "write_or_raise",
     "write_record",

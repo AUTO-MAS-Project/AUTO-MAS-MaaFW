@@ -35,6 +35,8 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 
+from auto_mas_core.host.utils import get_logger
+
 from maafw_project_update.core.project_update import payloads
 from maafw_project_update.core.project_update.blob_store import (
     RuntimeBlobStore,
@@ -45,7 +47,6 @@ from maafw_project_update.host.embedded_project import (
     payloads_root,
     read_view_marker,
 )
-from auto_mas_core.host.utils import get_logger
 
 logger = get_logger("MFW 写穿巡检")
 

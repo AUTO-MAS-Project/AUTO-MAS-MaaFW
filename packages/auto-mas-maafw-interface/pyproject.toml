@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "auto-mas-maafw-interface"
-version = "0.3.2"
+version = "0.5.0"
 description = "MaaFramework interface 解析与运行计划库"
 readme = "README.md"
 requires-python = ">=3.12,<3.13"
@@ -15,7 +15,6 @@ dependencies = [
     "pydantic>=2.11,<3",
     "json5>=0.14,<1",
     "packaging>=25,<26",
-    "auto-mas-maafw-native>=0.3.1,<0.4",
 ]
 
 [tool.setuptools]
@@ -28,10 +27,9 @@ where = ["src"]
 [tool.setuptools.package-data]
 "maafw_interface" = ["py.typed"]
 "maafw_interface.interface" = ["py.typed"]
-"maafw_interface.agent_runtime.agent_env" = ["py.typed"]
-"maafw_interface.agent_runtime.runtime_pool" = ["py.typed"]
 
 [project.optional-dependencies]
+host = ["maafw>=5.12,<6.0"]
 test = ["pytest>=9,<10"]
 
 

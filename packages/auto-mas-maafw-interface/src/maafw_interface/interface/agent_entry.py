@@ -11,6 +11,7 @@ interface 里留着源码仓写法 ``../agent/main.py``——CFA 靠这个兜底
 
 from __future__ import annotations
 
+from collections.abc import Callable, Sequence
 from pathlib import Path
 
 #: 兜底入口，相对 interface 所在目录。
@@ -72,8 +73,18 @@ def flattened_entry_path(raw_arg: str) -> str | None:
     return "/".join(parts)
 
 
-#: 项目自带 Python 的固定位置写法，与 ``agent_env.planner._is_bundled_python_pattern`` 同一判据。
+#: 项目自带 Python 的固定位置写法。
 _BUNDLED_PYTHON_SUFFIX = "python/python.exe"
+
+
+def can_use_isolated_python(
+    child_exec: str, child_args: Sequence[str], entry_exists: Callable[[str], bool]
+) -> bool:
+    """运行与更新共用。更新时只检查候选包，不能依靠即将被替换的旧入口。"""
+    if not child_exec.replace("\\", "/").lower().endswith(_BUNDLED_PYTHON_SUFFIX):
+        return False
+    entries = [str(arg) for arg in child_args if str(arg).lower().endswith(".py")]
+    return any(entry_exists(entry) for entry in entries or [CFA_FALLBACK_AGENT_ENTRY])
 
 
 def bundled_python_escape_path(raw_exec: str) -> str | None:
