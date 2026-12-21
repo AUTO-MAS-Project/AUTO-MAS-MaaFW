@@ -2,9 +2,8 @@
 
 worker 在 ``MaaFWRunResult.signal`` 里回报信号（见 ``core/runner/run_signal.py``）。一次运行
 （一个脚本的这一轮）里按「信号 + 资源」记一条：第一位撞上的用户记进来，同一资源后面因
-维护被连带跳过的用户并进同一条；收尾时全局渠道每条只发一份合并通知，不按账号各发一份。
-用户的个人渠道按账号拆开、各发各的：名单只写本人、截图只带本人的——合并那份里有其他
-用户的名字与游戏画面，发进个人渠道就成了跨账号外泄。账只在宿主内存里，不落配置字段。
+维护被连带跳过的用户并进同一条。每个账号释放前发送个人通知，只列本人和自己的截图。
+脚本收尾时全局渠道每条只发一份合并通知。账只在宿主内存里，不落配置字段。
 
 本模块不导入 ``maa``：管理器在模块层导入它。
 """
@@ -13,10 +12,10 @@ from __future__ import annotations
 
 import asyncio
 import html
-from collections.abc import Callable, Sequence
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 # 信号取值与 worker 共用 worker_protocol 那一份；不经 core.runner 包导入（它的 __init__
 # 会拉起 runner 子树）。
@@ -28,6 +27,7 @@ from maafw_interface.runner.models import (
 from ._logging import get_logger
 
 if TYPE_CHECKING:
+    from auto_mas_core import UserEntry
     from auto_mas_core.host.models_notification_channel import (
         DispatchResult,
         NotifyTarget,
@@ -149,7 +149,7 @@ def signal_global_targets() -> list[NotifyTarget]:
     「仅失败时」也发）；系统通知另受它自己的开关约束，且本轮的系统弹窗只由这里弹
     （代理结果那份此时不弹）。用户渠道只发给受影响、且开了个人通知与统计推送的用户
     （与账号级统计报告同一开关，``user_statistic_targets``），按账号分开发，见
-    ``push_signal_notices``。
+    ``push_user_signal_notices``。
     """
     from auto_mas_core.notify import Notify
 
@@ -197,65 +197,60 @@ def build_signal_payload(
     )
 
 
-async def push_signal_notices(
+async def push_user_signal_notices(
     tracker: MaaFWSignalTracker,
     *,
     script_name: str,
-    user_config_for: Callable[[str], Any | None],
+    user_config: UserEntry,
 ) -> list[DispatchResult]:
-    """每条信号记录：全局渠道发一份合并通知，用户渠道按账号各发一份；没有可发的目标就不发。
+    """在当前账号释放前投递，只列本人和本人的截图。连带跳过时不借用其他账号的图。"""
+    from auto_mas_core.host.core_notify_task_content import prepare_screenshot_images
+    from auto_mas_core.notify import Notify
 
-    个人那份只列本人、只带本人拍的证据截图（被连带跳过的用户没有截图，就不带图），
-    不把别的用户的名字和游戏画面发进某个人的渠道。
-    """
+    user_id = str(user_config.uid)
+    results: list[DispatchResult] = []
+    for record in tracker.records():
+        user = next((item for item in record.users if item[0] == user_id), None)
+        if user is None:
+            continue
+        own_shot = record.user_screenshots.pop(user_id, None)
+        targets = Notify.user_statistic_targets(user_config)
+        if not targets:
+            continue
+        images = (
+            await prepare_screenshot_images(
+                [("证据截图", own_shot)], image_id_prefix="maafw"
+            )
+            if own_shot is not None
+            else []
+        )
+        payload = build_signal_payload(
+            record, script_name=script_name, images=images, users=[user]
+        )
+        logger.info(f"推送 MaaFW 信号通知（账号 {user[1]}）：{payload.title}")
+        results.append(await Notify.dispatch_task_notification(payload, targets))
+    return results
+
+
+async def push_signal_notices(
+    tracker: MaaFWSignalTracker, *, script_name: str
+) -> list[DispatchResult]:
+    """脚本收尾只发全局汇总，每条信号记录发一份，不再访问已释放的账号。"""
     from auto_mas_core.host.core_notify_task_content import prepare_screenshot_images
     from auto_mas_core.notify import Notify
 
     results: list[DispatchResult] = []
     for record in tracker.records():
-        user_targets = [
-            (user_id, user_name, targets)
-            for user_id, user_name in record.users
-            if (config := user_config_for(user_id)) is not None
-            and (targets := Notify.user_statistic_targets(config))
-        ]
-        global_targets = signal_global_targets()
-        if not global_targets and not user_targets:
-            logger.info(
-                f"信号通知的全局与用户渠道都未开启，不发送：{record.signal} "
-                f"{record.resource_name}"
-            )
+        targets = signal_global_targets()
+        if not targets:
             continue
-        if global_targets:
-            images = await prepare_screenshot_images(
-                [("证据截图", path) for path in record.screenshots],
-                image_id_prefix="maafw",
-            )
-            payload = build_signal_payload(
-                record, script_name=script_name, images=images
-            )
-            logger.info(f"推送 MaaFW 信号通知：{payload.title}")
-            results.append(
-                await Notify.dispatch_task_notification(payload, global_targets)
-            )
-        for user_id, user_name, targets in user_targets:
-            own_shot = record.user_screenshots.get(user_id)
-            images = (
-                await prepare_screenshot_images(
-                    [("证据截图", own_shot)],
-                    image_id_prefix="maafw",
-                )
-                if own_shot is not None
-                else []
-            )
-            payload = build_signal_payload(
-                record,
-                script_name=script_name,
-                images=images,
-                users=[(user_id, user_name)],
-            )
-            logger.info(f"推送 MaaFW 信号通知（账号 {user_name}）：{payload.title}")
-            results.append(await Notify.dispatch_task_notification(payload, targets))
+        images = await prepare_screenshot_images(
+            [("证据截图", path) for path in record.screenshots],
+            image_id_prefix="maafw",
+        )
+        payload = build_signal_payload(record, script_name=script_name, images=images)
+        logger.info(f"推送 MaaFW 信号通知：{payload.title}")
+        results.append(await Notify.dispatch_task_notification(payload, targets))
     return results
 
 
@@ -269,5 +264,6 @@ __all__ = [
     "SIGNAL_USER_MESSAGES",
     "build_signal_payload",
     "push_signal_notices",
+    "push_user_signal_notices",
     "signal_global_targets",
 ]

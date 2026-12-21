@@ -253,3 +253,35 @@ async def test_range_fallback_tries_measured_mirror_first(
     assert mirrors[0][0] == "fast"
     assert closed == [True]
     assert "按测速结果切换到镜像全量下载" in logs[-1]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("rid, reuse", [("111", True), ("222", False), (None, False)])
+async def test_prefetch_needs_the_same_release_asset(tmp_path, monkeypatch, rid, reuse):
+    url = "https://github.com/example/test/releases/download/v1/project.zip"
+    original = updater.MaaFWProjectUpdateCandidate(
+        "github", "v1", url, artifact_id="111", size=3
+    )
+    candidate = updater.MaaFWProjectUpdateCandidate(
+        "github", "v1", url, artifact_id=rid, size=3
+    )
+    archive = tmp_path / "old.zip"
+    archive.write_bytes(b"old")
+    observed = []
+
+    async def download(**kwargs):
+        observed.append(kwargs["prefetched_path"])
+        raise OSError("download boundary")
+
+    monkeypatch.setattr(updater, "download_resumable", download)
+    monkeypatch.setattr(updater, "DEFAULT_OPERATION_ROOT", tmp_path / "operations")
+    with pytest.raises(updater.MaaFWProjectUpdateError, match="download boundary"):
+        await updater.apply_maafw_project_update(
+            tmp_path,
+            candidate,
+            payload=SimpleNamespace(
+                by="account", staging_root=tmp_path, lineage="example"
+            ),
+            download_paths={original.prefetch_key: str(archive), url: str(archive)},
+        )
+    assert observed == [archive if reuse else None]

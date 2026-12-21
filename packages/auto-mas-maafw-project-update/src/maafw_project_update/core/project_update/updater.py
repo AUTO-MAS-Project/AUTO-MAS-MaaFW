@@ -139,6 +139,14 @@ class MaaFWProjectUpdateCandidate:
     misnumbered_rollback: bool = False
 
     @property
+    def prefetch_key(self) -> str | None:
+        """宿主按 key 交接文件。发行资产被替换后不能只靠相同 URL 复用。"""
+        if not self.download_url or not (self.artifact_id or self.sha256):
+            return None
+        identity = json.dumps([self.download_url, self.artifact_id, self.sha256])
+        return "maafw:" + hashlib.sha256(identity.encode()).hexdigest()
+
+    @property
     def installable(self) -> bool:
         """这个候选包能不能装。
 
@@ -1624,14 +1632,14 @@ async def apply_maafw_project_update(
     downloaded = None
     if range_entries is None:
         timer.start("下载")
+        key = candidate.prefetch_key
+        prefetched = download_paths.get(key) if key and download_paths else None
         try:
             downloaded = await download_resumable(
                 source=candidate.source,
                 version=target_version,
                 download_url=download_url,
-                prefetched_path=Path(download_paths[download_url])
-                if download_paths and download_url in download_paths
-                else None,
+                prefetched_path=Path(prefetched) if prefetched else None,
                 expected_sha256=candidate.sha256,
                 artifact_id=candidate.artifact_id,
                 cache_root=DEFAULT_CACHE_ROOT,

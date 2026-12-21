@@ -59,18 +59,34 @@ async def prepare_display(device, resolution, log):
     target = parse_resolution_option(resolution)
     if not target or not info.path:
         return None
-    path = Path(info.path).resolve()
-    if not path.is_file() or await asyncio.to_thread(_running, path):
-        return None
-    override = UnityGameResolutionOverride.for_executable(path, *target)
-    if override is None:
-        return None
-    try:
+
+    executable = info.path
+
+    def apply():
+        path = Path(executable).resolve()
+        if not path.is_file() or _running(path):
+            return None
+        override = UnityGameResolutionOverride.for_executable(path, *target)
+        if override is None:
+            return None
         override.apply()
+        return path, override
+
+    pending = asyncio.create_task(asyncio.to_thread(apply))
+    try:
+        return await asyncio.shield(pending)
+    except asyncio.CancelledError:
+        # 线程无法随协程取消，不能让刚写入的分辨率丢失恢复句柄。
+        try:
+            saved = await pending
+        except OSError as exc:
+            log(f"无法设置临时分辨率，沿用原值（{exc}）")
+        else:
+            await restore_display(saved, log)
+        raise
     except OSError as exc:
         log(f"无法设置临时分辨率，沿用原值（{exc}）")
         return None
-    return path, override
 
 
 async def restore_display(saved, log):

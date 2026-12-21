@@ -797,6 +797,7 @@ class ProjectServices:
                 "downloads": [
                     {
                         "url": str(item.url),
+                        "key": item.key,
                         "rid": item.rid,
                         "content_hash": item.content_hash,
                         "downloader": item.downloader,

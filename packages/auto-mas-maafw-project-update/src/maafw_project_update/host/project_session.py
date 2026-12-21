@@ -635,16 +635,15 @@ async def discover_prefetch(request: MaaFWProjectRequest) -> list[DownloadReques
         proxy=proxy,
         prefer_full_package=True,
     )
-    if (
-        discovery is None
-        or discovery.candidate is None
-        or not discovery.candidate.download_url
-    ):
+    if discovery is None or discovery.candidate is None:
         return []
     candidate = discovery.candidate
+    if not candidate.download_url or not candidate.prefetch_key:
+        return []
     return [
         DownloadRequest(
             url=candidate.download_url,
+            key=candidate.prefetch_key,
             rid=candidate.artifact_id or None,
             content_hash=candidate.sha256 or None,
             downloader="builtin" if candidate.source.lower() == "mirrorchyan" else None,

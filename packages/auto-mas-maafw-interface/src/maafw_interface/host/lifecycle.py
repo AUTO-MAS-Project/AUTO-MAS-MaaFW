@@ -19,6 +19,7 @@ from . import desktop
 from .device_state import bound_game
 from .history import FailureReplay
 from .project_texts import BENIGN_SKIPS
+from .signal_notice import push_signal_notices, push_user_signal_notices
 
 
 class Notifications:
@@ -38,9 +39,15 @@ class Notifications:
         self._writes.append(asyncio.create_task(coro))
 
     async def drain(self):
+        failure = None
         while self._writes:
             batch, self._writes = self._writes, []
-            await asyncio.gather(*batch)
+            results = await asyncio.gather(*batch, return_exceptions=True)
+            for result in results:
+                if isinstance(result, BaseException) and failure is None:
+                    failure = result
+        if failure is not None:
+            raise failure
 
 
 class ProjectExpander(Notifications, UserExpander):
@@ -68,7 +75,6 @@ class ProjectExpander(Notifications, UserExpander):
 
     async def prepare(self):
         self._prepared = False
-        self.user_config = self.script_config.users
         if is_worker():
             return
         eligible = [
@@ -89,9 +95,22 @@ class ProjectExpander(Notifications, UserExpander):
     async def dispatch_users(self, users):
         await super().dispatch_users(users)
         self._users_completed = True
+        # 全部账号被过滤或已达次数上限时不会准备项目，也就不会进入项目结算。
+        if not self._prepared:
+            self._skipped = "跳过"
         await self._settle()
         if self._post_run_env_confirm and not self.stopped_manually:
             await self._ensure_project_environment("AfterRun")
+
+    async def _push_signal_notices(self) -> None:
+        if not self.signal_tracker.records():
+            return
+        try:
+            await push_signal_notices(
+                self.signal_tracker, script_name=self.script_info.name or "空白"
+            )
+        except Exception:
+            get_logger("MaaFW").opt(exception=True).warning("推送全局信号通知失败")
 
     async def finish(self):
         try:
@@ -191,6 +210,13 @@ class AccountWorker(Notifications, AutoProxyWorker):
         finally:
             await desktop.restore_display(self._display_backup, self._append_log)
 
+    async def _terminate_runner_process(self) -> None:
+        """停止时结束正在跑的 worker（运行服务 ``plan_stop``；没有在跑的就什么都不做）。"""
+
+        operation = self._plan_op
+        if operation is not None:
+            operation.stop()
+
     async def _finish_device(self, *, failed: bool) -> None:
         if self._desktop_attached:
             mode = self.config_view.game_close_mode(self.script_config)
@@ -245,8 +271,24 @@ class AccountWorker(Notifications, AutoProxyWorker):
             try:
                 self._release_display_hold()
             finally:
-                await self._finish_device(failed=failed)
-        await self._settle_user()
+                try:
+                    await self._finish_device(failed=failed)
+                except Exception as exc:
+                    # 设备故障不改变已完成的账号结果。继承设备交给 L3 补关。
+                    get_logger("MaaFW").opt(exception=True).warning("账号设备收尾失败")
+                    self._append_log(f"账号设备收尾失败：{exc}", warning=True)
+
+    async def _push_user_signal_notices(self) -> None:
+        if self.user_config is None or not self.signal_tracker.records():
+            return
+        try:
+            await push_user_signal_notices(
+                self.signal_tracker,
+                script_name=self.script_info.name or "空白",
+                user_config=self.user_config,
+            )
+        except Exception:
+            get_logger("MaaFW").opt(exception=True).warning("推送账号信号通知失败")
 
     async def finish_account(self) -> None:
         if self._user_finalized:
@@ -257,7 +299,11 @@ class AccountWorker(Notifications, AutoProxyWorker):
             self._append_log("已手动停止", warning=True)
         # 收尾异常先写入本次历史，再交给宿主统一上报。
         try:
-            await self._finalize_user()
+            try:
+                await self._finalize_user()
+            finally:
+                # 宿主 final_task 仍持有账号锁，清理失败也必须结算本次业务。
+                await self._settle_user()
         except Exception as error:
             with suppress(Exception):
                 await self._mark_user_crashed(error)
@@ -267,8 +313,12 @@ class AccountWorker(Notifications, AutoProxyWorker):
                 if not self._history_saved:
                     await self._save_user_history()
             finally:
-                self._release_held_publishes()
-                await asyncio.to_thread(self._history_temp.cleanup)
+                # 历史保存失败也要尝试投递。退出 L4 后宿主立即撤销账号权限。
+                try:
+                    await self._push_user_signal_notices()
+                finally:
+                    self._release_held_publishes()
+                    await asyncio.to_thread(self._history_temp.cleanup)
 
     async def finish(self):
         try:
