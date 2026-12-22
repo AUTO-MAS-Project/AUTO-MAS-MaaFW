@@ -71,6 +71,7 @@ from maafw_interface.native.layout import (
     PROJECT_PYCACHE_DIR_NAME,
 )
 
+from maafw_project_update._messages import tr
 from maafw_project_update.core.project_update import payloads
 from maafw_project_update.core.project_update.apply import (
     project_state_dir_for,
@@ -1973,7 +1974,7 @@ def _changed_payload_files(
 def _follow_source_label(source_form: bool) -> str:
     """跟随来源目录那几行日志的开头：源码形态的脚本界面上叫「源码形态」，不叫开发者模式。"""
 
-    return "源码形态" if source_form else "开发者模式"
+    return tr("sync.source") if source_form else tr("sync.developer")
 
 
 def describe_follow_source_sync(
@@ -1985,20 +1986,17 @@ def describe_follow_source_sync(
     changed = result.get("changed")
     files = int(result.get("files") or 0)
     if changed is None:
-        return f"{label}：已从来源目录导入（{files} 个文件）"
+        return tr("sync.imported", label=label, count=files)
     if not changed and result.get("first"):
-        return f"{label}：开始跟随来源目录，内容与当前视图相同（{files} 个文件）"
+        return tr("sync.following", label=label, count=files)
     if not changed and manual:
-        return f"{label}：来源目录内容未变化（{files} 个文件），已更新同步时间"
+        return tr("sync.unchanged", label=label, count=files)
     if not changed:
-        return (
-            f"{label}：来源目录里的文件只改了修改时间、内容与当前视图相同，"
-            "已记下新的来源状态"
-        )
-    preview = "、".join(changed[:_FOLLOW_SOURCE_PREVIEW])
+        return tr("sync.timestamps", label=label)
+    preview = tr("general.listSeparator").join(changed[:_FOLLOW_SOURCE_PREVIEW])
     if len(changed) > _FOLLOW_SOURCE_PREVIEW:
-        preview += " 等"
-    return f"{label}：来源目录有 {len(changed)} 个文件变化（{preview}），已重新导入"
+        preview += tr("sync.more")
+    return tr("sync.reimported", label=label, count=len(changed), preview=preview)
 
 
 # 克隆没有标记的老副本时不带的运行期产物：MaaFW 原生日志目录、Python 字节码缓存、导入半成品。

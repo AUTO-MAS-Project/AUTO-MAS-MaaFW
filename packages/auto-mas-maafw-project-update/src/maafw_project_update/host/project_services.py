@@ -26,6 +26,8 @@ from typing import TYPE_CHECKING, Any
 
 from maafw_interface.host.service_calls import HandleTable, ServiceJob, exception_result
 
+from maafw_project_update._messages import tr
+
 from .. import contract
 
 if TYPE_CHECKING:
@@ -647,9 +649,9 @@ class ProjectServices:
                 return {"ok": True, "root": str(root)}
             if not parsed.script_id:
                 code = "no_path"
-            elif error.startswith("MFW 脚本无效"):
+            elif getattr(error, "key", None) == "project.invalidScript":
                 code = "invalid_managed"
-            elif error == VIEW_ENSURE_BUSY:
+            elif getattr(error, "key", None) == "project.busy":
                 code = "busy"
             else:
                 code = "import_failed"
@@ -820,7 +822,7 @@ class ProjectServices:
         ]
         if not running:
             return []
-        return [BLOCKER_JOBS.format(count=len(running))]
+        return [tr("blocker.jobs", count=len(running), fallback=BLOCKER_JOBS)]
 
     async def shutdown_services(self, *, teardown: bool) -> None:
         """停用（``teardown=False``）或退出（``teardown=True``）时收掉句柄表。

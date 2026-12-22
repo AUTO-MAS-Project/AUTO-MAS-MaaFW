@@ -13,6 +13,8 @@ from typing import Any
 from auto_mas_core import Config, ExtensionPlugin, PluginState
 from auto_mas_core.host.utils import get_logger
 
+from maafw_project_update._messages import tr
+
 from .api.routes import api_router as _api_router
 from .host import owners, service_slot
 from .host.operations import Operations
@@ -89,14 +91,9 @@ class Plugin(Operations, ProjectServices, ExtensionPlugin):
         jobs = running_update_jobs()
         reserved, updating = busy_project_counts()
         if jobs or updating:
-            reasons.append(
-                f"MFW 有 {max(len(jobs), updating)} 个项目正在更新，请等更新结束后再操作"
-            )
+            reasons.append(tr("blocker.updates", count=max(len(jobs), updating)))
         if reserved:
-            reasons.append(
-                f"MFW 有 {reserved} 个项目目录正被运行、导入或准备运行环境占用，"
-                "请等它们结束后再操作"
-            )
+            reasons.append(tr("blocker.directories", count=reserved))
         # 服务作业（打开、更新、确认环境、修复、复制或删除托管……）还在跑
         reasons.extend(self.service_blockers())
         reasons.extend(self.environment.service_blockers())

@@ -28,7 +28,7 @@ Issues = "https://github.com/AUTO-MAS-Project/AUTO-MAS-MaaFW/issues"
 where = ["src"]
 
 [tool.setuptools.package-data]
-maafw_project_update = ["py.typed", "services.json", "auto_mas_icon.png"]
+maafw_project_update = ["py.typed", "services.json", "auto_mas_icon.png", "i18n/*.json"]
 "maafw_project_update.core.project_update" = ["py.typed"]
 "maafw_project_update.environment.core.agent_env" = ["py.typed"]
 "maafw_project_update.environment.core.runtime_pool" = ["py.typed"]
