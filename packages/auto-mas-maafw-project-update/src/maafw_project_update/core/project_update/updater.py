@@ -3105,6 +3105,7 @@ def _select_github_release_asset(
         "mxu": ("mxu",),
         "cfa": ("cfa",),
         "mfw": ("mfw",),
+        "maapicli": ("maapicli", "picli"),
     }.get(shell_token, (shell_token,) if shell_token else ())
     if shell_aliases:
         shell_patterns = [

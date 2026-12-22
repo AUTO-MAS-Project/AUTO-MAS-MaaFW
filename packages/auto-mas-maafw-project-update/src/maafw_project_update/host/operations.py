@@ -122,6 +122,10 @@ class Operations:
         return await self.execution.plan_start(request)
 
     async def finish_run(self, request: dict[str, Any]) -> dict[str, Any]:
+        from auto_mas_core.host.utils_common_process_scope import (
+            detached_process_context,
+        )
+
         token = request.get("reservation_id")
         lease = self.reservations.get(token) if isinstance(token, str) else None
         if not lease or lease.purpose != "run":
@@ -144,7 +148,11 @@ class Operations:
                 if not await account.pretasks.exit_confirmation()():
                     raise RuntimeError("前置进程退出未确认，项目仍处于占用状态")
 
-            lease.cleanup = asyncio.create_task(settle())
+            # 宿主停止时先取消作用域内残留的任务，再置 finished。收尾任务等的正是 finished，
+            # 留在作用域里会被一并取消，预约就再也不释放。
+            lease.cleanup = asyncio.create_task(
+                settle(), context=detached_process_context()
+            )
         if not lease.cleanup.done() and (
             account.jobs
             or lease.pending
