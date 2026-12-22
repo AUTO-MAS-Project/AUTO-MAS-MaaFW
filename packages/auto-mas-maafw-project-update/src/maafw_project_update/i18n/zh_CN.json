@@ -102,5 +102,6 @@
   "plugins.maafw_project_update.update.occupied": "项目正被占用（在准备运行环境或切换版本），请稍后再试",
   "plugins.maafw_project_update.update.running": "托管正在运行，运行结束后再更新项目",
   "plugins.maafw_project_update.update.sourceCheckout": "这是按源码形态导入的项目（interface 在 assets/、Agent 在源码目录），始终跟随来源目录、不做项目更新：直接改来源目录即可（下次运行前或点「立即同步」重新导入）；要用发行版请导入发行包",
+  "plugins.maafw_project_update.update.switchedSharedVersion": "已切换到 {version}（同项目其他托管已下载过这一版本）",
   "plugins.maafw_project_update.update.updating": "该项目正在更新，请等当前更新完成"
 }

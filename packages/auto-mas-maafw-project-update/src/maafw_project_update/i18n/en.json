@@ -102,5 +102,6 @@
   "plugins.maafw_project_update.update.occupied": "The project is preparing its environment or switching versions. Try again later.",
   "plugins.maafw_project_update.update.running": "The configuration is running. Wait for it to finish before updating the project.",
   "plugins.maafw_project_update.update.sourceCheckout": "This project was imported from a source checkout and always follows its source directory. Update the source directory and select Sync now or wait until the next run. To use a release, import the release package.",
+  "plugins.maafw_project_update.update.switchedSharedVersion": "Switched to {version} (already downloaded by another configuration for this project).",
   "plugins.maafw_project_update.update.updating": "An update is already in progress. Wait for it to finish."
 }

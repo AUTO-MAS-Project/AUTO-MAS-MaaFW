@@ -106,3 +106,55 @@ def test_polled_job_uses_current_language(language):
     result = update_job._job_data(job).result
     assert result.code == 500
     assert result.message == "MFW project update failed: bad {value}"
+
+
+def test_shared_version_success_through_update_response_and_job(language):
+    from datetime import datetime, timezone
+
+    from maafw_project_update.api.update import _apply_reply
+    from maafw_project_update.core.project_update.updater import (
+        MaaFWProjectUpdateResult,
+    )
+    from maafw_project_update.host.view_update import (
+        ViewUpdateOutcome,
+        _normalize_result,
+    )
+
+    upstream_message = "供应方原文 {v} / Δ"
+    core_result = MaaFWProjectUpdateResult(
+        checked=True,
+        updated=False,
+        current_version="old",
+        source="github",
+        message=upstream_message,
+    )
+    version = "v2-{build}"
+    outcome = ViewUpdateOutcome(
+        result=core_result,
+        lineage="test",
+        payload_before="old",
+        payload_after="already-present",
+        version_before="v1",
+        version_after=version,
+    )
+    req = SimpleNamespace(can_check=True, current_version="v1")
+    outcome.result = _normalize_result(outcome, "stable", None)
+    assert outcome.result.updated and outcome.result.checked
+    assert outcome.result.latest_version == version
+    reply = _apply_reply(req, outcome)
+    assert (
+        reply.out_fields()["message"]
+        == f"已切换到 {version}（同项目其他托管已下载过这一版本）"
+    )
+    now = datetime.now(timezone.utc)
+    job = update_job._ManualUpdateJob(script_id="demo", owner="owner", started_at=now)
+    job.result, job.finished_at = reply, now
+    language[0] = "en"
+    english = f"Switched to {version} (already downloaded by another configuration for this project)."
+    assert reply.out_fields()["message"] == english
+    assert update_job._job_data(job).result.message == english
+    # A genuine update from the provider must retain its own message, verbatim.
+    core_result.updated = True
+    outcome.result = core_result
+    outcome.result = _normalize_result(outcome, "stable", None)
+    assert _apply_reply(req, outcome).out_fields()["message"] == upstream_message

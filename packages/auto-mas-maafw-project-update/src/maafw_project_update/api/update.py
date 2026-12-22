@@ -175,6 +175,12 @@ def _maafw_update_extra_fields(result: Any) -> dict[str, Any]:
     }
 
 
+def _result_message(result: Any) -> str:
+    """保留本插件的消息键直到展示；外部文案仍按原文返回。"""
+    value = getattr(result, "message", "") or ""
+    return value if isinstance(value, str) else str(value)
+
+
 def _maafw_update_message_with_cdk(message: str, extra: dict[str, Any]) -> str:
     """CDK 状态异常时把提示原文附到摘要里。
 
@@ -749,9 +755,7 @@ async def _run_apply(req: _UpdateRequest) -> tuple[Any, str | None] | MaaFWApiRe
     if outcome.updated and not outcome.registered_id:
         # 第 1 步组同步就切到了同项目其他托管已有的版本，核心包随后的收尾说的是远端
         # （「已是最新」或「没有可安装的更新包」，后者按失败显示）：结论以切换为准。
-        req.panel.finished(
-            success=True, message=str(getattr(outcome.result, "message", "") or "")
-        )
+        req.panel.finished(success=True, message=_result_message(outcome.result))
     elif not outcome.updated and not req.can_check:
         req.panel.finished(
             success=False,
@@ -848,7 +852,7 @@ async def _after_apply(
 def _apply_reply(req: _UpdateRequest, outcome: Any) -> MaaFWApiReply:
     result = outcome.result
     extra = _maafw_update_extra_fields(result)
-    message = str(getattr(result, "message", "") or "") or tr("update.finished")
+    message = _result_message(result) or tr("update.finished")
     if not outcome.updated and not req.can_check:
         message = tr("update.noMirror", fallback=UPDATE_NO_MIRRORCHYAN_RID)
     return MaaFWApiReply(
