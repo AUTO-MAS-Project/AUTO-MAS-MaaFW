@@ -104,6 +104,39 @@ async def test_release_waits_for_scope_and_keeps_unconfirmed_view(
         project_path.release_project_path_sync(key)
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("cleanup_failed", [False, True])
+async def test_host_stop_does_not_cancel_reservation_cleanup(
+    monkeypatch, tmp_path, project, cleanup_failed
+):
+    """宿主停止会取消作用域内残留的任务，等 finished 的预约收尾不能跟着被取消。"""
+    from app.task.script_expander import ScriptExpander
+    from app.utils.common.process.scope import TaskProcessScope, current_process_scope
+    from maafw_project_update.host import embedded_project
+
+    monkeypatch.setattr(embedded_project, "embedded_project_dir", lambda _: tmp_path)
+    scope = TaskProcessScope()
+    token = current_process_scope.set(scope)
+    key = None
+    try:
+        key = (await project.reserve_project({"script_id": "demo"}))["reservation_id"]
+        await scope.run_checks()
+        reply = await project.release_project({"reservation_id": key})
+        assert reply == {"ok": True, "released": False}
+        await scope.force_close()
+        scope.cleanup_failed = cleanup_failed
+        cleanup = project.reservations[key].cleanup
+        ScriptExpander._finish_plugin_scope(scope)
+        await asyncio.wait({cleanup}, timeout=3)
+        await asyncio.sleep(0)
+        assert not cleanup.cancelled()
+        # 进程清理没确认时照旧保留占用
+        assert project_path.is_project_path_reserved(tmp_path) is cleanup_failed
+    finally:
+        current_process_scope.reset(token)
+        project_path.release_project_path_sync(key)
+
+
 @pytest.fixture
 def project(monkeypatch, tmp_path):
     monkeypatch.setenv(project_plugin.NO_CLEANUP_ENV, "1")
