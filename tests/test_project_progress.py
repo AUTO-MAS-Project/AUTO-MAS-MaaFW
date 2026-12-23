@@ -190,3 +190,91 @@ async def test_environment_response_keeps_stage_messages_without_repeating_ticks
     result = await agent_env.prepare_agent_env(None, str(tmp_path), True)
     assert result.code == 200
     assert result.data.logs == ["fetch", "install"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("closing", ["on_disable", "on_teardown"])
+async def test_idle_maintenance_releases_background_group(monkeypatch, closing):
+    """等属主、等次日清理时可拆卸，实际写入中必须等待，退出后不得再次启动。"""
+    from maafw_project_update import plugin as provider
+    from maafw_project_update.host import maintenance
+
+    plugin, registry, _ = _setup(monkeypatch)
+    monkeypatch.delenv(NO_CLEANUP_ENV)
+    ready, started, resume = asyncio.Event(), asyncio.Event(), asyncio.Event()
+    service = AsyncMock()
+    service.migration_deferred = True
+
+    async def migrate():
+        if started.is_set():
+            service.migration_deferred = False
+            return
+        started.set()
+        await resume.wait()
+
+    service.migrate_embedded_copies_to_payloads.side_effect = migrate
+    monkeypatch.setattr(maintenance, "MaaFWMaintenanceService", lambda **kw: service)
+    monkeypatch.setattr(provider, "managed_configs_loaded", ready.is_set)
+    monkeypatch.setattr(provider.owners, "registered_owners", lambda: ("demo",))
+    monkeypatch.setattr(provider, "_LOADED_POLL_SECONDS", 0.01)
+    monkeypatch.setattr(provider, "_OWNER_SETTLE_SECONDS", 0.02)
+    monkeypatch.setattr(provider, "_NATIVE_LOG_INTERVAL_SECONDS", 0.05)
+    group = plugin.background_tasks
+    await plugin.on_enable()
+    try:
+        await asyncio.sleep(0)
+        assert await group.drain(timeout=0)
+        ready.set()
+        await asyncio.wait_for(started.wait(), 2)
+        assert not await group.drain(timeout=0)
+        resume.set()
+        assert await group.drain(timeout=1)
+        async with asyncio.timeout(2):
+            while service.clean_native_debug_logs.await_count < 2:
+                await asyncio.sleep(0.01)
+        assert await group.drain(timeout=0)
+        assert service.migrate_embedded_copies_to_payloads.await_count == 2
+    finally:
+        resume.set()
+        await getattr(plugin, closing)()
+        calls = service.clean_native_debug_logs.await_count
+        await asyncio.sleep(0.1)
+        await registry.shutdown(timeout=3)
+    assert service.clean_native_debug_logs.await_count == calls
+
+
+@pytest.mark.asyncio
+async def test_teardown_waits_for_maintenance_and_does_not_reschedule(monkeypatch):
+    from maafw_project_update import plugin as provider
+    from maafw_project_update.host import maintenance, service_slot
+
+    plugin, registry, _ = _setup(monkeypatch)
+    monkeypatch.delenv(NO_CLEANUP_ENV)
+    started, resume = asyncio.Event(), asyncio.Event()
+    service = AsyncMock()
+    service.migration_deferred = False
+
+    async def clean():
+        started.set()
+        await resume.wait()
+
+    service.clean_native_debug_logs.side_effect = clean
+    monkeypatch.setattr(maintenance, "MaaFWMaintenanceService", lambda **kw: service)
+    monkeypatch.setattr(provider, "managed_configs_loaded", lambda: True)
+    monkeypatch.setattr(provider.owners, "registered_owners", lambda: ("demo",))
+    monkeypatch.setattr(provider, "_NATIVE_LOG_INTERVAL_SECONDS", 0.01)
+    await plugin.on_enable()
+    try:
+        await asyncio.wait_for(started.wait(), 2)
+        closing = asyncio.create_task(plugin.on_teardown())
+        await asyncio.sleep(0)
+        assert not closing.done()
+        assert service_slot.resolver() is plugin.services
+        resume.set()
+        await asyncio.wait_for(closing, 2)
+        assert service_slot.resolver() is None
+        await asyncio.sleep(0.05)
+        service.clean_native_debug_logs.assert_awaited_once()
+    finally:
+        resume.set()
+        await registry.shutdown(timeout=3)
