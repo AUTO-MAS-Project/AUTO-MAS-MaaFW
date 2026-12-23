@@ -8,7 +8,8 @@ from __future__ import annotations
 
 import asyncio
 import os
-from typing import Any
+from collections.abc import Callable, Coroutine
+from typing import TYPE_CHECKING, Any
 
 from auto_mas_core import Config, ExtensionPlugin, PluginState
 from auto_mas_core.host.utils import get_logger
@@ -21,8 +22,15 @@ from .host.project_services import (
     ProjectServices,
 )
 
+if TYPE_CHECKING:
+    from auto_mas_core import BackgroundTaskGroup, BackgroundTaskHandle
+
+    from .host.maintenance import MaaFWMaintenanceService
+
+_MaintenanceJob = Callable[[], Coroutine[Any, Any, None]]
+
 PACKAGE_NAME = "auto-mas-maafw-project-update"
-PACKAGE_VERSION = "0.5.0"
+PACKAGE_VERSION = "0.5.1"
 
 # 联调保护：设为 1 时插件不跑任何维护清理，也不注入「托管完整加载」信号（据此判断「不在了」的
 # 清理因此一律跳过）。
@@ -73,6 +81,7 @@ class Plugin(Operations, ProjectServices, ExtensionPlugin):
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
         self._signal_injected = False
+        self._maintenance: _Maintenance | None = None
         self._confirmation_owner: object | None = None
 
     async def teardown_blockers(self) -> list[str]:
@@ -131,15 +140,15 @@ class Plugin(Operations, ProjectServices, ExtensionPlugin):
             retention_days=lambda: Config.setting.Function.HistoryRetentionTime,
             process_started_at=_process_started_at(),
         )
-        handle = self.background_tasks.spawn(
-            lambda: _maintenance_loop(service), retain_result=False
-        )
-        if handle is None:
-            logger.warning("MaaFW 后台任务组已满或关闭，本次未启动维护与定时清理")
+        self._maintenance = _Maintenance(self.background_tasks, service)
+        self._maintenance.schedule(0, self._maintenance.startup)
 
     async def _stop_workers(self, *, teardown: bool) -> bool:
         from .host.view_update import stop_confirmations
 
+        if self._maintenance is not None:
+            await self._maintenance.stop()
+            self._maintenance = None
         loop = asyncio.get_running_loop()
         deadline = loop.time() + TEARDOWN_WAIT_SECONDS
         workers = stop_confirmations(self._confirmation_owner)
@@ -165,11 +174,6 @@ class Plugin(Operations, ProjectServices, ExtensionPlugin):
         # 在途服务作业置停止并取消、打开作业的预约等它做完再交回、清空句柄表
         if not await self._stop_workers(teardown=False):
             return
-        # 撤掉经服务登记的属主：下游专项此刻注销会被调用门拒掉（本插件已在释放），登记不能留给下一代
-        # 后台维护随 background_tasks 组由宿主取消；这里撤掉注入的信号与解析器
-        if self._signal_injected:
-            owners.set_loaded_signal(None)
-            self._signal_injected = False
         self._release_http_jobs()
 
     async def on_teardown(self) -> None:
@@ -182,6 +186,9 @@ class Plugin(Operations, ProjectServices, ExtensionPlugin):
     def _release_http_jobs(self) -> None:
         """重载后旧实例的退出回调不能清掉新实例的作业。"""
         if service_slot.unbind(getattr(self, "services", None)):
+            if self._signal_injected:
+                owners.set_loaded_signal(None)
+                self._signal_injected = False
             from .api.update_job import clear_update_jobs
 
             clear_update_jobs()
@@ -208,46 +215,75 @@ def _process_started_at() -> float:
     return psutil.Process().create_time()
 
 
-async def _maintenance_loop(service: Any) -> None:
-    """启动期维护跑一遍（原 ``main.py`` 的七步顺序），之后每 24 小时清一次原生日志。"""
+class _Maintenance:
+    """只把实际维护交给宿主任务组。等待属主、补跑和每日清理均不占用任务槽。"""
 
-    loop = asyncio.get_running_loop()
-    deadline = loop.time() + _LOADED_WAIT_SECONDS
-    # 服务插件先于专项激活，须等属主真正发布后才能按托管清单迁移和清理。
-    while not managed_configs_loaded() or not owners.registered_owners():
-        if loop.time() >= deadline:
+    def __init__(
+        self, group: BackgroundTaskGroup, service: MaaFWMaintenanceService
+    ) -> None:
+        self.group = group
+        self.service = service
+        self.loop = asyncio.get_running_loop()
+        self.deadline = self.loop.time() + _LOADED_WAIT_SECONDS
+        self.timer: asyncio.TimerHandle | None = None
+        self.running: BackgroundTaskHandle[None] | None = None
+        self.stopped = False
+
+    def schedule(self, delay: float, job: _MaintenanceJob) -> None:
+        if not self.stopped:
+            self.timer = self.loop.call_later(delay, self._submit, job)
+
+    def _submit(self, job: _MaintenanceJob) -> None:
+        self.timer = None
+        if self.stopped or self.group.closing:
+            return
+        self.running = self.group.spawn(job, retain_result=False)
+        if self.running is None:
+            # HTTP 更新也使用这个任务组。满载时等下一次空位，不丢掉后续定时清理。
+            self.schedule(_LOADED_POLL_SECONDS, job)
+
+    async def stop(self) -> None:
+        self.stopped = True
+        if self.timer is not None:
+            self.timer.cancel()
+            self.timer = None
+        # 维护可能正在工作线程写文件，等待其收尾后才能解绑服务。
+        if self.running is not None and not await self.running.wait_done(
+            timeout=TEARDOWN_WAIT_SECONDS
+        ):
+            raise TimeoutError("MaaFW 维护还未结束，保留服务绑定")
+
+    async def startup(self) -> None:
+        if not managed_configs_loaded() or not owners.registered_owners():
+            if self.loop.time() < self.deadline:
+                self.schedule(_LOADED_POLL_SECONDS, self.startup)
+                return
             logger.warning(
                 "托管配置或属主服务 10 分钟内未就绪，跳过这一轮 MFW 启动期维护"
             )
-            break
-        await asyncio.sleep(_LOADED_POLL_SECONDS)
-    else:
-        await _startup_maintenance(service)
-        # 依赖的专项可能仍在启用。只在同一个维护任务内补试一次。
-        if service.migration_deferred:
-            await _rerun_after_owners(service)
-    while True:
+        else:
+            await _startup_maintenance(self.service)
+            if self.service.migration_deferred:
+                self.schedule(_OWNER_SETTLE_SECONDS, self._retry)
+                return
+        await self._clean_logs()
+
+    async def _retry(self) -> None:
+        if managed_configs_loaded():
+            await _startup_maintenance(self.service)
+        else:
+            logger.info("托管配置没有完整加载，属主登记后的 MFW 维护补跑这次不做")
+        await self._clean_logs()
+
+    async def _clean_logs(self) -> None:
         try:
-            await service.clean_native_debug_logs()
-        except asyncio.CancelledError:
-            raise
+            await self.service.clean_native_debug_logs()
         except Exception:  # noqa: BLE001 - 一次清理失败不该停掉以后的
             logger.exception("MaaFW 原生日志清理失败")
-        await asyncio.sleep(_NATIVE_LOG_INTERVAL_SECONDS)
+        self.schedule(_NATIVE_LOG_INTERVAL_SECONDS, self._clean_logs)
 
 
-async def _rerun_after_owners(service: Any) -> None:
-    """属主登记后补跑的那一轮启动期维护（第一次依次启用时，迁移跳过了）。"""
-
-    await asyncio.sleep(_OWNER_SETTLE_SECONDS)
-    if not managed_configs_loaded():
-        logger.info("托管配置没有完整加载，属主登记后的 MFW 维护补跑这次不做")
-        return
-    logger.info("MFW 托管属主已登记，补跑一轮启动期维护")
-    await _startup_maintenance(service)
-
-
-async def _startup_maintenance(service: Any) -> None:
+async def _startup_maintenance(service: MaaFWMaintenanceService) -> None:
     """照原 ``main.py`` 的 ``_maafw_startup_maintenance`` 顺序跑；失败记一行，下次启动再试。"""
 
     try:
