@@ -42,6 +42,7 @@ logger = logging.getLogger("automas.maafw.runtime_pool.installer")
 
 RUNTIME_INSTALL_TIMEOUT_SECONDS = 300
 RUNTIME_AUDIT_TIMEOUT_SECONDS = 60
+UV_CACHE_CLEAN_TIMEOUT_SECONDS = 60
 VENV_PROBE_TIMEOUT_SECONDS = 30
 # uv 兜底可能需要下载 managed Python，给足余量。
 UV_VENV_TIMEOUT_SECONDS = 300
@@ -1438,6 +1439,7 @@ def _install_requirements_with_uv(
 
     ``upgrade=False`` + ``constraint_file`` 是往已发布的 base 追加装包的口径
     （``install_extra_packages``）：已装的包全钉死在 constraints 里，uv 只能新增。
+    ``reinstall=True`` 绕过缓存把这些包重新下载安装，缓存里的那份不动。
 
     Runtime 注入离线标记（见 ``is_package_index_offline()``）时优先级最高：
     只给 uv 传 ``--offline``，让它只从缓存解析、绝不联网。此前空串被解析成
@@ -1477,7 +1479,7 @@ def _install_requirements_with_uv(
             "--link-mode",
             link_mode,
             *(["--upgrade"] if upgrade else []),
-            *(["--reinstall"] if reinstall else []),
+            *(["--reinstall", "--no-cache"] if reinstall else []),
             *(["--constraint", str(constraint_file)] if constraint_file else []),
             "--quiet",
             *index_args,
@@ -1969,15 +1971,15 @@ def _verify_base_or_reinstall(
     index_metadata: dict[str, Any] | None,
     log: Callable[[str], None],
 ) -> dict[str, Any] | None:
-    """自检 base；import 不成功时清掉这些包的缓存、按原版本重装一次再自检。
+    """自检 base；import 不成功时绕过缓存按原版本重装一次，修好了再清掉这些包的缓存。
 
     uv 把缓存硬链接进环境，环境里写坏的文件在缓存里也是坏的，重建只会再装回来。
     ``--reinstall`` / ``--refresh`` 都不够：阿里云、PyPI 的制品声明了长期有效，uv 直接
-    拿缓存用（0.12.3 实测），只有先按包名 ``uv cache clean`` 才会真的重下。缓存目录可能
-    是 Runtime 注入的共享目录，所以只清环境里装着的这些包。
+    拿缓存用（0.12.3 实测），要 ``--no-cache`` 才会真的重下。
 
-    只从缓存装成的（离线）不修：清掉就再也装不回来。修不好时抛最初那次自检的错误；
-    返回实际生效的索引信息。
+    缓存目录可能是 Runtime 注入的共享目录，所以重装之后自检过了、确定坏的是缓存才清，且
+    只清环境里装着的这些包。下载不了（没网、``UV_OFFLINE``）或重装也没用时缓存原样留着。
+    修不好时抛最初那次自检的错误；返回实际生效的索引信息。
     """
 
     try:
@@ -1987,7 +1989,7 @@ def _verify_base_or_reinstall(
         if (index_metadata or {}).get("offline"):
             raise
         original_error = exc
-    log("[MaaFW Runtime Pool] 依赖自检未通过，清除对应缓存后重新下载安装一次")
+    log("[MaaFW Runtime Pool] 依赖自检未通过，绕过缓存重新下载安装一次")
     try:
         pins = exact_pins(
             _resolved_requirements_with_uv(
@@ -1997,19 +1999,6 @@ def _verify_base_or_reinstall(
         if not pins:
             # 不带包名的 cache clean 会清掉整个缓存
             raise original_error
-        _run(
-            [
-                uv_executable,
-                "cache",
-                "clean",
-                "--no-config",
-                "--cache-dir",
-                str(cache_dir),
-                *(Requirement(pin).name for pin in pins),
-            ],
-            cwd=cwd,
-            env=_uv_environment(cache_dir, UV_LINK_MODE),
-        )
         index_metadata = _install_requirements_with_uv(
             uv_executable,
             python_executable,
@@ -2024,6 +2013,27 @@ def _verify_base_or_reinstall(
     except RuntimeError as exc:
         logger.warning("MaaFW runtime 自检失败后重装仍未恢复：%s", exc)
         raise original_error from None
+    try:
+        _run(
+            [
+                uv_executable,
+                "cache",
+                "clean",
+                # 后端由 Runtime 的 ``uv run`` 拉起，它到后端退出都占着缓存锁，不加就等到超时。
+                # 带包名时仍只删这些包；正被加载的 .pyd 也删得掉（Windows 11 实测）。
+                "--force",
+                "--no-config",
+                "--cache-dir",
+                str(cache_dir),
+                *(Requirement(pin).name for pin in pins),
+            ],
+            cwd=cwd,
+            env=_uv_environment(cache_dir, UV_LINK_MODE),
+            timeout=UV_CACHE_CLEAN_TIMEOUT_SECONDS,
+        )
+    except RuntimeError as exc:
+        # 环境已经修好，没清掉只是下次重建要再走一遍这里
+        logger.warning("MaaFW runtime 写坏的 uv 缓存没有清掉：%s", exc)
     return index_metadata
 
 

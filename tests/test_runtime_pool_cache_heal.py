@@ -1,8 +1,9 @@
 """uv 缓存里混进写坏的文件时，运行池自检失败后要能自己修好；离线兜底要按索引找缓存。
 
 uv 把缓存硬链接进环境，环境里写坏的文件在缓存里也是坏的，重建只会把它再装回来。真 uv 0.12.3
-实测：``--reinstall`` / ``--refresh`` 对直连阿里云、PyPI 都无效，按包名 ``uv cache clean`` 之后
-再重装才修得好。这里用假 uv 复现「装的是缓存里那份」「缓存按索引分目录」这两点。
+实测：``--reinstall`` / ``--refresh`` 对直连阿里云、PyPI 都无效，``--no-cache`` 重装能修好环境，缓存要
+另外按包名清。后端由 Runtime 的 ``uv run`` 拉起，它一直持有缓存锁，清缓存不带 ``--force`` 会等到超时。
+这里用假 uv 复现「装的是缓存里那份」「缓存按索引分目录」「缓存锁一直被占」这三点。
 """
 
 from __future__ import annotations
@@ -54,6 +55,8 @@ class FakeUv:
             return subprocess.run(command, capture_output=True, text=True, **kwargs)
         self.commands.append(command)
         if command[1:3] == ["cache", "clean"]:
+            if "--force" not in command:
+                return subprocess.CompletedProcess(command, 2, "", "waiting for lock")
             if "demo" in command:
                 self.cache.clear()
             return subprocess.CompletedProcess(command, 0, "", "")
@@ -62,15 +65,16 @@ class FakeUv:
             if "--index-url" in command
             else None
         )
-        if index not in self.cache:
+        cache = {} if "--no-cache" in command else self.cache
+        if index not in cache:
             if "--offline" in command or not self.online:
                 return subprocess.CompletedProcess(command, 1, "", f"no {index}")
-            self.cache[index] = self.upstream
+            cache[index] = self.upstream
             self.downloads += 1
         python = Path(command[command.index("--python") + 1])
         target = python.parent.parent / "Lib" / "site-packages" / "demo.py"
         if not target.exists() or "--reinstall" in command:
-            target.write_text(self.cache[index], encoding="utf-8")
+            target.write_text(cache[index], encoding="utf-8")
         return subprocess.CompletedProcess(command, 0, "", "")
 
 
@@ -114,33 +118,55 @@ def test_broken_cache_is_healed_once_and_stays_healed(
     assert uv.cleans()[0][-1] == "demo"
     assert uv.downloads == 1
 
-    _, rebuilt = _build(tmp_path, "second")
-
-    assert rebuilt.read_text(encoding="utf-8") == GOOD
-    assert uv.downloads == 1
+    # 坏的那份已经清掉，下一次重建重新下载进缓存，再往后就不用下了
+    for name, downloads in (("second", 2), ("third", 2)):
+        _, rebuilt = _build(tmp_path, name)
+        assert rebuilt.read_text(encoding="utf-8") == GOOD
+        assert uv.downloads == downloads
     assert len(uv.cleans()) == 1
 
 
-def test_original_error_is_raised_when_reinstall_does_not_help(
-    tmp_path: Path, uv: FakeUv
-) -> None:
+def test_cache_is_kept_when_reinstall_does_not_help(tmp_path: Path, uv: FakeUv) -> None:
+    """重装也修不好说明不是缓存的问题，别清掉其它环境共用的缓存。"""
+
     uv.upstream = BROKEN
 
     with pytest.raises(RuntimeError, match="import 不成功"):
         _build(tmp_path, "first")
 
-    assert len(uv.cleans()) == 1
+    assert uv.cleans() == []
     assert len(uv.installs()) == 2
 
 
-def test_original_error_is_raised_when_reinstall_cannot_download(
+def test_cache_is_kept_when_reinstall_cannot_download(
     tmp_path: Path, uv: FakeUv
 ) -> None:
+    """没网、``UV_OFFLINE=1`` 都会走到这里：下不下来就不能清，清掉再也装不回来。"""
+
     uv.cache[None] = BROKEN
     uv.online = False
 
     with pytest.raises(RuntimeError, match="import 不成功"):
         _build(tmp_path, "first")
+
+    assert uv.cleans() == []
+    assert uv.cache == {None: BROKEN}
+
+
+def test_healed_environment_survives_a_failed_cache_clean(
+    tmp_path: Path, uv: FakeUv, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    uv.cache[None] = BROKEN
+
+    def run(command: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
+        if command[1:3] == ["cache", "clean"]:
+            raise subprocess.TimeoutExpired(command, kwargs["timeout"])
+        return uv.run(command, **kwargs)
+
+    monkeypatch.setattr(installer, "_run_subprocess", run)
+    _, installed = _build(tmp_path, "first")
+
+    assert installed.read_text(encoding="utf-8") == GOOD
 
 
 def test_offline_install_never_clears_the_cache(
