@@ -12,6 +12,7 @@ import time
 import uuid
 from pathlib import Path
 from typing import Callable
+from urllib.parse import urlsplit
 
 from maafw_interface.interface.agent_command import MaaFWAgentCommandPlan
 from maafw_interface.interface.agent_entry import describe_uv_agent, is_uv_launcher
@@ -1518,6 +1519,18 @@ def _pip_index_arg_candidates() -> list[tuple[str, list[str]]]:
     ]
 
 
+def _pip_trusted_host_args(index_args: list[str]) -> list[str]:
+    """回环索引（Runtime 的中继）加 ``--trusted-host``，pip 才会缓存它给的包。
+
+    pip 默认不缓存纯 HTTP 应答，每次重建环境都要重下。包仍按索引给的哈希校验。
+    """
+
+    parts = urlsplit(index_args[-1]) if index_args[:1] == ["--index-url"] else None
+    if parts is None or parts.scheme != "http" or parts.hostname != "127.0.0.1":
+        return []
+    return ["--trusted-host", "127.0.0.1"]
+
+
 def _pip_install(
     python_exe: str,
     packages: list[str],
@@ -1543,7 +1556,14 @@ def _pip_install(
     for label, index_args in _pip_index_arg_candidates():
         while True:
             if uv_exe is None:
-                command = [python_exe, "-m", "pip", "install", "--quiet"]
+                command = [
+                    python_exe,
+                    "-m",
+                    "pip",
+                    "install",
+                    "--quiet",
+                    *_pip_trusted_host_args(index_args),
+                ]
                 tool = "pip install"
             else:
                 # uv 不认 PIP_INDEX_URL，用户配了就显式带上；--no-config 免得读到

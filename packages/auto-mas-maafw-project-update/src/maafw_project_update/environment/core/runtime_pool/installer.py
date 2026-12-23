@@ -655,7 +655,17 @@ def install_python_runtime(
         version = _installed_maafw_version(python_executable)
     else:
         # base 布局：maafw 不在 venv 里，按版本存在 <pool>/bindings（runtime_pool/binding.py）。
-        _verify_base_importable(python_executable)
+        if uv_executable is None:
+            _verify_base_importable(python_executable)
+        else:
+            index_metadata = _verify_base_or_reinstall(
+                uv_executable,
+                python_executable,
+                cache_dir=uv_cache_dir,
+                cwd=resolved_cwd,
+                index_metadata=index_metadata,
+                log=log,
+            )
         version = None
     installer_name = "uv" if uv_executable is not None else "pip"
     cache_relative_to_pool: str | None = None
@@ -725,7 +735,8 @@ def install_extra_packages(
     写进 constraints 文件，uv 解析时动不了它们——正被别的 worker 映射着的
     ``numpy._multiarray_umath.pyd`` 不能原地换；新包要求的版本与已装的冲突时 uv
     直接报错、一个文件都不写（两个 binding 的 extras 互斥就是这种情况）。装完重跑
-    base 自检，返回新的 freeze 结果给池写回 manifest。没有 uv 的 pip 路径不做
+    base 自检（不过就原地按原版本重装一次：池锁内、无活租约，没有 worker 映射着它们），
+    返回新的 freeze 结果给池写回 manifest。没有 uv 的 pip 路径不做
     （只服务旧安装，见 ``_install_requirements_with_pip``）。
     """
 
@@ -762,7 +773,14 @@ def install_extra_packages(
             upgrade=False,
             constraint_file=constraint_file,
         )
-    _verify_base_importable(python_executable)
+    index_metadata = _verify_base_or_reinstall(
+        uv_executable,
+        python_executable,
+        cache_dir=uv_cache_dir,
+        cwd=resolved_cwd,
+        index_metadata=index_metadata,
+        log=log,
+    )
     resolved_requirements = _resolved_requirements_with_uv(
         uv_executable,
         python_executable,
@@ -1413,6 +1431,7 @@ def _install_requirements_with_uv(
     link_mode: str,
     cwd: Path,
     upgrade: bool = True,
+    reinstall: bool = False,
     constraint_file: Path | None = None,
 ) -> dict[str, Any] | None:
     """按 ``resolve_package_index_candidates()`` 的顺序重试同一条安装命令。
@@ -1421,15 +1440,17 @@ def _install_requirements_with_uv(
     （``install_extra_packages``）：已装的包全钉死在 constraints 里，uv 只能新增。
 
     Runtime 注入离线标记（见 ``is_package_index_offline()``）时优先级最高：
-    只给 uv 传 ``--offline`` 跑一次，让它只从缓存解析、绝不联网，也不带任何
-    ``--index-url``。此前空串被解析成「没有候选」，随后按不指定索引跑，等于
-    直连 PyPI，与 Runtime 的 ``--offline`` 承诺相悖。
+    只给 uv 传 ``--offline``，让它只从缓存解析、绝不联网。此前空串被解析成
+    「没有候选」，随后按不指定索引跑，等于直连 PyPI，与 Runtime 的 ``--offline``
+    承诺相悖。uv 按索引地址给缓存分目录，而此时 Runtime 不起中继、也不下发索引，
+    这里只找得到用户自己配的 ``AUTO_MAS_UV_INDEX_URL`` 和默认索引名下的缓存；
+    以前经中继装的那些要 Runtime 把索引地址一并告诉后端才用得上。
 
     用户已经显式设置 ``UV_INDEX_URL``/``UV_DEFAULT_INDEX`` 时，沿用 uv 自身对
     这两个环境变量的解析，不参与本机制的候选与重试（尊重更明确的显式配置）。
     返回实际生效的索引来源与尝试序号，供调用方写入 ``installer_metadata``；
-    离线时返回 ``{"source": None, "attempt": 1, "offline": True}``；未使用候选
-    列表（未配置任何镜像/单值索引，或命中上面的显式旁路）时返回 ``None``。
+    只从缓存装时另带 ``"offline": True``；未使用候选列表（未配置任何镜像/单值
+    索引，或命中上面的显式旁路）时返回 ``None``。
 
     maafw 不再经 uv 安装（按版本存在 ``<pool>/bindings``，见 ``binding.py``），此前
     「索引上没有 ``maafw==X`` 就从 tag 源码自打 wheel」的兜底随之从这里拿掉。
@@ -1456,15 +1477,33 @@ def _install_requirements_with_uv(
             "--link-mode",
             link_mode,
             *(["--upgrade"] if upgrade else []),
+            *(["--reinstall"] if reinstall else []),
             *(["--constraint", str(constraint_file)] if constraint_file else []),
             "--quiet",
             *index_args,
             *requirements,
         ]
 
-    if is_package_index_offline():
+    candidates = resolve_package_index_candidates()
+
+    def _index_args(index_source: str | None) -> list[str]:
+        return ["--index-url", index_source] if index_source else []
+
+    def _install_from_cache() -> dict[str, Any]:
+        # uv 按索引地址给缓存分目录：逐个索引找，最后是不带索引的默认目录（PyPI）
+        indexes = candidates or []
+        for attempt, source in enumerate(indexes, start=1):
+            command = _base_command(["--offline", *_index_args(source)])
+            try:
+                _run(command, cwd=cwd, env=env)
+            except RuntimeError:
+                continue
+            return {"source": source, "attempt": attempt, "offline": True}
         _run(_base_command(["--offline"]), cwd=cwd, env=env)
-        return {"source": None, "attempt": 1, "offline": True}
+        return {"source": None, "attempt": len(indexes) + 1, "offline": True}
+
+    if is_package_index_offline():
+        return _install_from_cache()
 
     if any(
         str(os.environ.get(name) or "").strip()
@@ -1473,13 +1512,9 @@ def _install_requirements_with_uv(
         _run(_base_command([]), cwd=cwd, env=env)
         return None
 
-    candidates = resolve_package_index_candidates()
-
     try:
         source, attempt = _run_with_source_rotation(
-            lambda index_source: _base_command(
-                ["--index-url", index_source] if index_source else []
-            ),
+            lambda index_source: _base_command(_index_args(index_source)),
             candidates,
             cwd=cwd,
             build_env=lambda _source: env,
@@ -1492,10 +1527,9 @@ def _install_requirements_with_uv(
         # 升级后第一次运行要建 base 的离线用户就靠这条（旧 runtime 是从同一份缓存
         # 硬链接出来的，包都在）。缓存里也没有的话原样抛出联网那次的错误。
         try:
-            _run(_base_command(["--offline"]), cwd=cwd, env=env)
+            return {**_install_from_cache(), "fallback": "cache"}
         except RuntimeError:
             raise online_error from None
-        return {"source": None, "attempt": 1, "offline": True, "fallback": "cache"}
     result: dict[str, Any] = {}
     if source is not None:
         result["source"] = source
@@ -1893,6 +1927,10 @@ _BASE_IMPORT_CHECK = (
 )
 
 
+class _BaseImportError(RuntimeError):
+    """自检跑起来了，但装好的包 import 不成功；起不来、超时不算，重装修不好。"""
+
+
 def _verify_base_importable(python_executable: Path) -> None:
     """base 布局的自检：常量集合里的包都 import 得动、MaaAgentBinary 目录在。
 
@@ -1916,10 +1954,77 @@ def _verify_base_importable(python_executable: Path) -> None:
         ) from exc
     if result.returncode != 0:
         detail = (result.stderr or result.stdout or "").strip()
-        raise RuntimeError(
+        raise _BaseImportError(
             "MaaFW runtime 校验失败：base 依赖已安装但 import 不成功，"
             f"该环境不可用。原始错误：{detail[-400:]}"
         )
+
+
+def _verify_base_or_reinstall(
+    uv_executable: str,
+    python_executable: Path,
+    *,
+    cache_dir: Path,
+    cwd: Path,
+    index_metadata: dict[str, Any] | None,
+    log: Callable[[str], None],
+) -> dict[str, Any] | None:
+    """自检 base；import 不成功时清掉这些包的缓存、按原版本重装一次再自检。
+
+    uv 把缓存硬链接进环境，环境里写坏的文件在缓存里也是坏的，重建只会再装回来。
+    ``--reinstall`` / ``--refresh`` 都不够：阿里云、PyPI 的制品声明了长期有效，uv 直接
+    拿缓存用（0.12.3 实测），只有先按包名 ``uv cache clean`` 才会真的重下。缓存目录可能
+    是 Runtime 注入的共享目录，所以只清环境里装着的这些包。
+
+    只从缓存装成的（离线）不修：清掉就再也装不回来。修不好时抛最初那次自检的错误；
+    返回实际生效的索引信息。
+    """
+
+    try:
+        _verify_base_importable(python_executable)
+        return index_metadata
+    except _BaseImportError as exc:
+        if (index_metadata or {}).get("offline"):
+            raise
+        original_error = exc
+    log("[MaaFW Runtime Pool] 依赖自检未通过，清除对应缓存后重新下载安装一次")
+    try:
+        pins = exact_pins(
+            _resolved_requirements_with_uv(
+                uv_executable, python_executable, cache_dir=cache_dir
+            )
+        )
+        if not pins:
+            # 不带包名的 cache clean 会清掉整个缓存
+            raise original_error
+        _run(
+            [
+                uv_executable,
+                "cache",
+                "clean",
+                "--no-config",
+                "--cache-dir",
+                str(cache_dir),
+                *(Requirement(pin).name for pin in pins),
+            ],
+            cwd=cwd,
+            env=_uv_environment(cache_dir, UV_LINK_MODE),
+        )
+        index_metadata = _install_requirements_with_uv(
+            uv_executable,
+            python_executable,
+            pins,
+            cache_dir=cache_dir,
+            link_mode=UV_LINK_MODE,
+            cwd=cwd,
+            upgrade=False,
+            reinstall=True,
+        )
+        _verify_base_importable(python_executable)
+    except RuntimeError as exc:
+        logger.warning("MaaFW runtime 自检失败后重装仍未恢复：%s", exc)
+        raise original_error from None
+    return index_metadata
 
 
 def _installed_maafw_version(python_executable: Path) -> str | None:
