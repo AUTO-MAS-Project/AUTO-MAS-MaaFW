@@ -21,7 +21,7 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
 
@@ -100,12 +100,23 @@ def _maafw_agent_env_prepare_data(
     )
 
 
+def _panel_text(line: Any) -> str:
+    """回包、进度和应用日志使用同一份脱敏文本，不保留凭据或下载参数。"""
+
+    return mask_home_path(redact_text(sanitize_log_message(str(line))))
+
+
 async def prepare_agent_env(
-    script_id: str | None, path: str, force: bool
+    script_id: str | None,
+    path: str,
+    force: bool,
+    *,
+    on_progress: Callable[[dict[str, Any]], None] | None = None,
 ) -> MaaFWApiReply:
     """按项目 interface 预备运行环境；项目输入指纹没变且环境还在时直接还回上次结果。
 
-    ``force`` 跳过这层缓存（用户手动重试）。
+    ``force`` 跳过这层缓存（用户手动重试）。``on_progress`` 在事件循环上收过程：逐行日志
+    （``stage`` 为 ``log``）与各阶段的百分比，字段见 ``contract.EditorPrepareProgress``。
     """
 
     # 指纹、缓存、路由、准备与导入检查都在 agent 环境插件（``env_lookup`` / ``runtime_route`` /
@@ -125,10 +136,19 @@ async def prepare_agent_env(
             # 详情行（健康检查的完整 traceback）只进后端日志，不进面板
             _maafw_env_logger.info(sanitize_log_message(str(line)))
             return
-        # 回包和应用日志使用同一份脱敏文本，不在进度消息中保留凭据或下载参数。
-        text = mask_home_path(redact_text(sanitize_log_message(str(line))))
+        text = _panel_text(line)
         _maafw_env_logger.info(text)
         logs.append(text)
+        if on_progress is not None:
+            on_progress(
+                {
+                    "stage": "log",
+                    "status": "running",
+                    "message": text,
+                    "percent": None,
+                    "log": text,
+                }
+            )
 
     root_path, error = await maafw_effective_root(script_id, path)
     if root_path is None:
@@ -242,6 +262,16 @@ async def prepare_agent_env(
                     # HTTP 响应回放各阶段，下载循环内的百分比变化不反复写入日志。
                     stage = (data.get("stage"), data.get("status"))
                     message = str(data.get("message") or "")
+                    if on_progress is not None:
+                        on_progress(
+                            {
+                                "stage": str(data.get("stage") or ""),
+                                "status": str(data.get("status") or "running"),
+                                "message": _panel_text(message),
+                                "percent": data.get("percent"),
+                                "log": None,
+                            }
+                        )
                     if stage != last_stage and message:
                         last_stage = stage
                         append_log(message)

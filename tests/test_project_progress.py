@@ -12,6 +12,7 @@ from app.core.background_tasks import BackgroundTaskRegistry
 from app.plugin.services import ServiceRegistry
 from maafw_project_update.api import agent_env, routes, update, update_job
 from maafw_project_update.api.common import MaaFWApiReply
+from maafw_project_update.core.project_update import ALERT_LOG_PREFIX
 from maafw_project_update.host import agent_env_client
 from maafw_project_update.plugin import NO_CLEANUP_ENV, Plugin
 
@@ -96,6 +97,64 @@ async def test_job_progress_survives_disconnect_and_resets_on_disable(monkeypatc
         await plugin.on_disable()
         await asyncio.gather(request, return_exceptions=True)
     assert (await _snapshot()).state == "idle"
+
+
+@pytest.mark.asyncio
+async def test_editor_check_returns_events_without_touching_the_running_apply(
+    monkeypatch,
+):
+    plugin, registry, _ = _setup(monkeypatch)
+    started, resume = asyncio.Event(), asyncio.Event()
+
+    async def work(script_id, action):
+        panel = update._UpdatePanel(script_id)
+        panel.publish(panel.tracker.checking(action))
+        if action == "apply":
+            started.set()
+            await resume.wait()
+        else:
+            # 日志从工作线程里来
+            await asyncio.to_thread(
+                panel.send_update_log, f"{ALERT_LOG_PREFIX}版本号发错"
+            )
+        panel.finished(success=True, message=f"{action} done")
+        return MaaFWApiReply(message=f"{action} done")
+
+    monkeypatch.setattr(update, "update_project", work)
+    await plugin.on_enable()
+    apply = asyncio.create_task(
+        plugin.editor_update({"script_id": "demo", "action": "apply"})
+    )
+    try:
+        await asyncio.wait_for(started.wait(), 3)
+        apply.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await apply
+
+        check = await plugin.editor_update({"script_id": "demo", "action": "check"})
+        assert check["ok"] and check["message"] == "check done"
+        assert check["job_id"] is None
+        assert [(item["stage"], item["logLevel"]) for item in check["events"]] == [
+            ("checking", None),
+            ("log", "alert"),
+            ("completed", None),
+        ]
+        assert check["events"][1]["log"] == "版本号发错"
+
+        # 页面断开后从 manual_job 接回，检查的过程没有混进来
+        job = (await plugin.editor_update_job({"script_id": "demo"}))["data"]
+        assert job["state"] == "running" and job["jobId"]
+        assert [item["message"] for item in job["events"]] == ["apply"]
+        resume.set()
+        await _snapshot(wait=True)
+        job = (await plugin.editor_update_job({"script_id": "demo"}))["data"]
+        assert job["state"] == "finished"
+        assert job["result"]["message"] == "apply done"
+    finally:
+        resume.set()
+        await registry.shutdown(timeout=3)
+        await plugin.on_disable()
+        await asyncio.gather(apply, return_exceptions=True)
 
 
 @pytest.mark.asyncio
@@ -187,9 +246,22 @@ async def test_environment_response_keeps_stage_messages_without_repeating_ticks
     monkeypatch.setattr(agent_env, "load_interface_model_cached", lambda path: object())
     monkeypatch.setattr(agent_env_client, "call", AsyncMock(return_value={"ok": True}))
     monkeypatch.setattr(agent_env_client, "run_job", prepare)
-    result = await agent_env.prepare_agent_env(None, str(tmp_path), True)
+    progress = []
+    result = await agent_env.prepare_agent_env(
+        None, str(tmp_path), True, on_progress=progress.append
+    )
     assert result.code == 200
     assert result.data.logs == ["fetch", "install"]
+    # 编辑页要逐条百分比，日志行与回包里的一致
+    assert [item["percent"] for item in progress if item["stage"] == "download"] == [
+        10,
+        20,
+        30,
+    ]
+    assert [item["log"] for item in progress if item["stage"] == "log"] == [
+        "fetch",
+        "install",
+    ]
 
 
 @pytest.mark.asyncio

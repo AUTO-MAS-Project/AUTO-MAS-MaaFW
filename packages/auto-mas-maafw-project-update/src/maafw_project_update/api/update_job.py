@@ -29,7 +29,8 @@
 - 进度事件沿用 ``maafw.project-update.progress`` 的字段，由插件记录（只记这次应用
   自己的事件，应用期间别处发起的检查更新不记）；同阶段连续的
   进度只留最新一条，日志行只留最近 ``MAX_LOG_EVENTS`` 条，前端按顺序重放即可还原面板。
-- 「检查更新」（``check``）照旧同步做完、不登记。
+- 「检查更新」（``check``）照旧同步做完、不登记；编辑页服务要的检查过程由
+  ``check_project_update`` 随结果一次交回。
 - 插件退出时给作业设置停止令牌，下载、构建和预检在各自的安全停止点收尾。
 """
 
@@ -297,6 +298,27 @@ async def run_project_update(script_id: str, action: str) -> MaaFWApiReply:
     from maafw_project_update.api.update import update_project
 
     return await update_project(script_id, action)
+
+
+async def check_project_update(
+    script_id: str,
+) -> tuple[MaaFWApiReply, list[WSMaaFWProjectUpdateProgressData]]:
+    """检查更新并交回过程事件（日志行、标红的「项目发错版本号」、结论）。
+
+    借一份不登记的作业收事件：不进 ``_jobs``，不影响正在进行或上一次的手动更新。
+    """
+
+    from maafw_project_update.api.update import update_project
+
+    job = _ManualUpdateJob(script_id=script_id, owner="", started_at=_now())
+    token = _current_job.set(job)
+    try:
+        reply = await update_project(script_id, "check")
+    finally:
+        _current_job.reset(token)
+    with _jobs_lock:
+        job.finished_at = _now()
+        return reply, list(job.events)
 
 
 def _job_data(job: _ManualUpdateJob) -> MaaFWProjectUpdateJobData:

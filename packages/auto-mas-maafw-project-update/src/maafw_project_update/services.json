@@ -17,7 +17,7 @@
       "signature": [
         "async def __call__(self, request: dict[str, Any]) -> dict[str, Any]: ..."
       ],
-      "line": 221,
+      "line": 229,
       "doc": ""
     },
     {
@@ -29,7 +29,7 @@
       "signature": [
         "async def __call__(self, request: dict[str, Any]) -> dict[str, Any]: ..."
       ],
-      "line": 203,
+      "line": 211,
       "doc": ""
     },
     {
@@ -41,7 +41,7 @@
       "signature": [
         "async def __call__(self, request: dict[str, Any]) -> dict[str, Any]: ..."
       ],
-      "line": 210,
+      "line": 218,
       "doc": ""
     },
     {
@@ -53,7 +53,7 @@
       "signature": [
         "async def __call__(self, request: Any = None) -> dict[str, Any]: ..."
       ],
-      "line": 275,
+      "line": 279,
       "doc": ""
     },
     {
@@ -65,7 +65,7 @@
       "signature": [
         "async def __call__(self, request: Any = None) -> dict[str, Any]: ..."
       ],
-      "line": 293,
+      "line": 297,
       "doc": ""
     },
     {
@@ -77,7 +77,7 @@
       "signature": [
         "async def __call__(self, request: Any = None) -> dict[str, Any]: ..."
       ],
-      "line": 257,
+      "line": 261,
       "doc": ""
     },
     {
@@ -89,7 +89,7 @@
       "signature": [
         "async def __call__(self, request: Any = None) -> dict[str, Any]: ..."
       ],
-      "line": 284,
+      "line": 288,
       "doc": ""
     },
     {
@@ -101,7 +101,7 @@
       "signature": [
         "async def __call__(self, request: Any = None) -> dict[str, Any]: ..."
       ],
-      "line": 664,
+      "line": 668,
       "doc": ""
     },
     {
@@ -113,7 +113,7 @@
       "signature": [
         "async def __call__(self, request: Any = None) -> dict[str, Any]: ..."
       ],
-      "line": 511,
+      "line": 515,
       "doc": ""
     },
     {
@@ -125,7 +125,7 @@
       "signature": [
         "async def __call__(self, request: Any = None) -> dict[str, Any]: ..."
       ],
-      "line": 324,
+      "line": 328,
       "doc": ""
     },
     {
@@ -137,7 +137,7 @@
       "signature": [
         "async def __call__(self, request: Any = None) -> dict[str, Any]: ..."
       ],
-      "line": 634,
+      "line": 638,
       "doc": ""
     },
     {
@@ -149,7 +149,7 @@
       "signature": [
         "async def __call__(self, request: Any = None) -> dict[str, Any]: ..."
       ],
-      "line": 308,
+      "line": 312,
       "doc": ""
     },
     {
@@ -161,8 +161,20 @@
       "signature": [
         "async def __call__(self, request: Any = None) -> dict[str, Any]: ..."
       ],
-      "line": 533,
+      "line": 537,
       "doc": ""
+    },
+    {
+      "service": "maafw.project.v2.import",
+      "method": "editor_import_start",
+      "protocol": "MaafwProjectV2ImportCall",
+      "async": true,
+      "overload": false,
+      "signature": [
+        "async def __call__(self, request: Any = None) -> dict[str, Any]: ..."
+      ],
+      "line": 55,
+      "doc": "作业：从 ``source_path`` 导入项目；不带它时按当前来源目录立即同步。"
     },
     {
       "service": "maafw.project.v2.open",
@@ -185,7 +197,7 @@
       "signature": [
         "async def __call__(self, request: Any = None) -> dict[str, Any]: ..."
       ],
-      "line": 363,
+      "line": 367,
       "doc": ""
     },
     {
@@ -197,7 +209,7 @@
       "signature": [
         "async def __call__(self, request: dict[str, Any]) -> dict[str, Any]: ..."
       ],
-      "line": 173,
+      "line": 181,
       "doc": ""
     },
     {
@@ -209,7 +221,7 @@
       "signature": [
         "async def __call__(self, request: Any = None) -> dict[str, Any]: ..."
       ],
-      "line": 710,
+      "line": 714,
       "doc": ""
     },
     {
@@ -235,6 +247,18 @@
       ],
       "line": 55,
       "doc": ""
+    },
+    {
+      "service": "maafw.project.v2.status",
+      "method": "editor_status",
+      "protocol": "MaafwProjectV2StatusCall",
+      "async": true,
+      "overload": false,
+      "signature": [
+        "async def __call__(self, request: Any = None) -> dict[str, Any]: ..."
+      ],
+      "line": 45,
+      "doc": "托管的项目副本状态：副本与来源目录、版本、导入时间、上次同步时间。"
     },
     {
       "service": "maafw.run.v2.finish",
@@ -285,6 +309,18 @@
       "doc": ""
     },
     {
+      "service": "maafw.runtime.v2.prepare",
+      "method": "editor_prepare_start",
+      "protocol": "MaafwRuntimeV2PrepareCall",
+      "async": true,
+      "overload": false,
+      "signature": [
+        "async def __call__(self, request: Any = None) -> dict[str, Any]: ..."
+      ],
+      "line": 83,
+      "doc": "作业：准备运行环境；项目没变过时直接沿用上次结果，``force`` 时重新准备。"
+    },
+    {
       "service": "maafw.update.v2.apply",
       "method": "project_update_update_start",
       "protocol": "MaafwUpdateV2ApplyCall",
@@ -293,7 +329,7 @@
       "signature": [
         "async def __call__(self, request: Any = None) -> dict[str, Any]: ..."
       ],
-      "line": 748,
+      "line": 752,
       "doc": ""
     },
     {
@@ -305,8 +341,44 @@
       "signature": [
         "async def __call__(self, request: Any = None) -> dict[str, Any]: ..."
       ],
-      "line": 779,
+      "line": 783,
       "doc": ""
+    },
+    {
+      "service": "maafw.update.v2.manual",
+      "method": "editor_update",
+      "protocol": "MaafwUpdateV2ManualCall",
+      "async": true,
+      "overload": false,
+      "signature": [
+        "async def __call__(self, request: Any = None) -> dict[str, Any]: ..."
+      ],
+      "line": 103,
+      "doc": "手动检查（``check``）或应用（``apply``）项目更新，做完才返回。"
+    },
+    {
+      "service": "maafw.update.v2.manual_job",
+      "method": "editor_update_job",
+      "protocol": "MaafwUpdateV2ManualJobCall",
+      "async": true,
+      "overload": false,
+      "signature": [
+        "async def __call__(self, request: Any = None) -> dict[str, Any]: ..."
+      ],
+      "line": 123,
+      "doc": "当前或最近一次手动更新的过程与结果，不等它结束。"
+    },
+    {
+      "service": "maafw.update.v2.mirror_cdk",
+      "method": "editor_mirror_cdk",
+      "protocol": "MaafwUpdateV2MirrorCdkCall",
+      "async": true,
+      "overload": false,
+      "signature": [
+        "async def __call__(self, request: Any = None) -> dict[str, Any]: ..."
+      ],
+      "line": 133,
+      "doc": "查 Mirror 酱 CDK 的状态与到期时间，不占当日下载额度。"
     }
   ],
   "warnings": []

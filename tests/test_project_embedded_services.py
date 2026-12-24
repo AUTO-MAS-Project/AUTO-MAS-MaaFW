@@ -10,12 +10,31 @@ pytest.importorskip("auto_mas_core", reason="副本服务测试需要 AUTO-MAS �
 
 from app.plugin.services import ServiceRegistry
 from auto_mas_core.host.models_schema import (
+    MaaFWAgentEnvPrepareData,
     MaaFWEmbeddedSourceItem,
     MaaFWEmbeddedStatusData,
+    MaaFWMirrorCdkData,
+    MaaFWProjectUpdateData,
 )
-from maafw_project_update.api import embedded, interface, routes
+from maafw_project_update.api import (
+    agent_env,
+    embedded,
+    interface,
+    routes,
+    update,
+    update_job,
+)
 from maafw_project_update.api.common import MaaFWApiReply
-from maafw_project_update.contract import PROJECT, SERVICE_NAMES
+from maafw_project_update.contract import (
+    EDITOR_IMPORT,
+    EDITOR_MIRROR_CDK,
+    EDITOR_PREPARE,
+    EDITOR_STATUS,
+    EDITOR_UPDATE,
+    EDITOR_UPDATE_JOB,
+    PROJECT,
+    SERVICE_NAMES,
+)
 from maafw_project_update.plugin import Plugin
 
 PROVIDER = "maafw_project_update"
@@ -215,6 +234,12 @@ async def test_reimport_returns_business_failure(monkeypatch, services):
         (REIMPORT, {"script_id": "target", "source_path": ""}, "source_path"),
         (GET_ICON, {}, "script_id"),
         (GET_ICON, {"script_id": 42}, "script_id"),
+        (EDITOR_STATUS, {}, "script_id"),
+        (EDITOR_IMPORT, {"source_path": "/project"}, "script_id"),
+        (EDITOR_PREPARE, {"script_id": ""}, "script_id"),
+        (EDITOR_UPDATE, {"script_id": "target", "action": "x"}, "action"),
+        (EDITOR_UPDATE_JOB, {}, "script_id"),
+        (EDITOR_MIRROR_CDK, {"script_id": "target", "cdk": ["secret"]}, "cdk"),
     ],
 )
 async def test_embedded_services_validate_input(services, service, request_data, field):
@@ -222,6 +247,173 @@ async def test_embedded_services_validate_input(services, service, request_data,
     assert result["ok"] is False
     assert result["code"] == "invalid_request"
     assert field in result["message"]
+    assert "secret" not in str(result)
+
+
+async def _finish_job(services, started):
+    """照面板的样子轮询到结束，返回 ``(进度, 结果)``。"""
+
+    assert started["ok"] and started["can_stop"] is False
+    ticket = {"job_id": started["job_id"]}
+    progress, cursor = [], 0
+    async with asyncio.timeout(5):
+        while True:
+            reply = await services.get("maafw.job.v2.poll")(
+                {**ticket, "cursor": cursor, "wait": 1}
+            )
+            progress += [
+                item["data"] for item in reply["events"] if item["type"] == "progress"
+            ]
+            cursor = reply["cursor"]
+            if reply["done"]:
+                break
+    assert (await services.get("maafw.job.v2.close")(ticket))["ok"]
+    return progress, reply["result"]
+
+
+@pytest.mark.asyncio
+async def test_editor_status_and_cdk_match_http(monkeypatch, services):
+    status = MaaFWEmbeddedStatusData(copyHealthy=True, copyPath="/copy")
+    status_handler = AsyncMock(return_value=MaaFWApiReply(data=status))
+    cdk = MaaFWMirrorCdkData(status="ok", expiredTime=1800000000)
+    cdk_handler = AsyncMock(return_value=MaaFWApiReply(data=cdk))
+    monkeypatch.setattr(embedded, "get_embedded_status", status_handler)
+    monkeypatch.setattr(update, "query_mirror_cdk", cdk_handler)
+
+    result = await services.get(EDITOR_STATUS)({"script_id": "target"})
+    status_handler.assert_awaited_once_with("target")
+    assert result == {"ok": True, "message": "", "data": status.model_dump(mode="json")}
+
+    result = await services.get(EDITOR_MIRROR_CDK)(
+        {"script_id": "target", "cdk": "secret"}
+    )
+    cdk_handler.assert_awaited_once_with("target", "secret")
+    assert result["data"] == {"status": "ok", "expiredTime": 1800000000}
+
+
+@pytest.fixture
+def importable(monkeypatch, tmp_path):
+    """只替掉真正碰磁盘和属主的那几步，导入、同步的先后照原函数走。"""
+
+    script = SimpleNamespace(
+        owner_name="demo",
+        is_locked=False,
+        Info=SimpleNamespace(Name="demo", Path=str(tmp_path)),
+        Embedded=SimpleNamespace(ImportedAt=""),
+    )
+    copied = {"error": None}
+
+    def copy(script_id, source, *, progress, **kwargs):
+        for done in (0, 250, 1000):
+            progress(done, 1000)
+        if copied["error"] is not None:
+            raise copied["error"]
+        return {
+            "report": {},
+            "sourceVersion": "1",
+            "importedAt": "",
+            "followSource": {"changed": [], "files": 2},
+        }
+
+    for name, value in {
+        "maafw_managed": lambda _: script,
+        "embedded_project_dir": lambda _: tmp_path,
+        "try_reserve_project_path": AsyncMock(return_value="reserved"),
+        "release_project_path": AsyncMock(),
+        "follow_source_switch_on": lambda _: False,
+        "follow_source_enabled": lambda _: True,
+        "import_channel": lambda *_: "stable",
+        "effective_channel": lambda *_: "stable",
+        "resolve_update_proxy_url": lambda _: "",
+        "import_embedded_project": copy,
+        "_source_path_error": lambda *_: None,
+        "_project_flavor_mismatch": lambda *_: None,
+        "_previous_maafw_version": AsyncMock(return_value=None),
+        "_propagate_view_to_group": AsyncMock(),
+        "_reconcile_pool_after_copy_change": Mock(),
+        "embedded_status_data": AsyncMock(
+            return_value=MaaFWEmbeddedStatusData(copyHealthy=True)
+        ),
+    }.items():
+        monkeypatch.setattr(embedded, name, value)
+    for name in ("lock_managed", "unlock_managed", "write_or_raise"):
+        monkeypatch.setattr(embedded.owners, name, AsyncMock(return_value="ticket"))
+    monkeypatch.setattr(embedded.owners, "notify_project_ready", AsyncMock())
+    monkeypatch.setattr(embedded.owners, "owner_project_mismatch_hook", lambda _: None)
+    return copied
+
+
+COPY_PROGRESS = [
+    {"stage": "scanning", "percent": None},
+    {"stage": "copying", "percent": 0.0},
+    {"stage": "copying", "percent": 25.0},
+    {"stage": "copying", "percent": 100.0},
+]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("source", ["/project", None])
+async def test_editor_import_reports_scan_and_copy(services, importable, source):
+    started = await services.get(EDITOR_IMPORT)(
+        {"script_id": "target", "source_path": source}
+    )
+    progress, result = await _finish_job(services, started)
+
+    assert progress == COPY_PROGRESS
+    assert result["ok"] and result["data"]["copyHealthy"] is True
+    if source is not None:
+        assert result["message"] == "项目已导入"
+
+
+@pytest.mark.asyncio
+async def test_editor_import_keeps_failure_reason(services, importable):
+    importable["error"] = embedded.EmbeddedProjectError("导入失败：磁盘空间不足")
+    started = await services.get(EDITOR_IMPORT)(
+        {"script_id": "target", "source_path": "/project"}
+    )
+    _, result = await _finish_job(services, started)
+
+    assert result == {
+        "ok": False,
+        "code": "request_failed",
+        "message": "导入失败：磁盘空间不足",
+        "detail": {"http_code": 400, "data": None},
+    }
+
+
+@pytest.mark.asyncio
+async def test_editor_prepare_failure_carries_logs(monkeypatch, services):
+    handler = AsyncMock(
+        return_value=MaaFWApiReply.error(
+            500, "准备失败", MaaFWAgentEnvPrepareData(path="/copy", logs=["pip 报错"])
+        )
+    )
+    monkeypatch.setattr(agent_env, "prepare_agent_env", handler)
+
+    started = await services.get(EDITOR_PREPARE)({"script_id": "target", "force": True})
+    _, result = await _finish_job(services, started)
+
+    assert handler.await_args.args == ("target", "", True)
+    assert not result["ok"] and result["message"] == "准备失败"
+    assert result["detail"]["data"]["logs"] == ["pip 报错"]
+
+
+@pytest.mark.asyncio
+async def test_editor_update_apply_returns_job_and_result(monkeypatch, services):
+    data = MaaFWProjectUpdateData(checked=True, currentVersion="1.0")
+    handler = AsyncMock(
+        return_value=MaaFWApiReply(code=409, message="忙", data=data, job_id="job")
+    )
+    monkeypatch.setattr(update_job, "run_project_update", handler)
+
+    result = await services.get(EDITOR_UPDATE)(
+        {"script_id": "target", "action": "apply"}
+    )
+
+    handler.assert_awaited_once_with("target", "apply")
+    assert not result["ok"] and result["message"] == "忙"
+    assert result["job_id"] == "job" and result["events"] == []
+    assert result["data"]["currentVersion"] == "1.0"
 
 
 @pytest.mark.asyncio

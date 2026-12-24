@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "auto-mas-maafw-project-update"
-version = "0.5.1"
+version = "0.6.0"
 description = "MaaFW 基础服务，管理项目、更新、运行环境和任务执行"
 readme = "README.md"
 requires-python = ">=3.12,<3.13"
