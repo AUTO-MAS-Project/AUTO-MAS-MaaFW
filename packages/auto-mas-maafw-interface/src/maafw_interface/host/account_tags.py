@@ -29,7 +29,7 @@ def account_tags(
     notes: str,
     now: datetime | None = None,
 ) -> str:
-    """生成 Info.Tag 的 JSON，今日次数与运行判据使用同一个 UTC+4 游戏日。"""
+    """生成账号标签（info.tags）的 JSON，今日次数与运行判据使用同一个 UTC+4 游戏日。"""
     status = str(last_status or "").strip()
     if status in ("", "未知"):
         status = "未运行"

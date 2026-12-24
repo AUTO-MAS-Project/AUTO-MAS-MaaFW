@@ -14,7 +14,7 @@ authors = [{ name = "AUTO-MAS Team" }]
 keywords = ["auto-mas-plugin", "auto-mas-id:maafw_project_update"]
 dependencies = [
     "auto-mas-core==5.10.0b2.dev6",
-    "auto-mas-maafw-interface==0.5.0",
+    "auto-mas-maafw-interface==0.5.1",
 ]
 
 [project.urls]
