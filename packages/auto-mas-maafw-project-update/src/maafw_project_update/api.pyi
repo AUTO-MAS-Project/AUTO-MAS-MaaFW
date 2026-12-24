@@ -2,7 +2,7 @@
 # provider: maafw_project_update
 # package: maafw_project_update
 # class: Plugin (maafw_project_update.plugin)
-# services: 25
+# services: 31
 
 from typing import Any, Literal, Protocol, overload
 
@@ -45,6 +45,11 @@ class MaafwProjectV2FindCall(Protocol):
 class MaafwProjectV2FinishCall(Protocol):
     async def __call__(self, request: Any = None) -> dict[str, Any]: ...
 
+class MaafwProjectV2ImportCall(Protocol):
+    async def __call__(self, request: Any = None) -> dict[str, Any]:
+        "作业：从 ``source_path`` 导入项目；不带它时按当前来源目录立即同步。"
+        ...
+
 class MaafwProjectV2OpenCall(Protocol):
     async def __call__(self, request: dict[str, Any]) -> dict[str, Any]: ...
 
@@ -63,6 +68,11 @@ class MaafwProjectV2RepairCall(Protocol):
 class MaafwProjectV2ReserveCall(Protocol):
     async def __call__(self, request: dict[str, Any]) -> dict[str, Any]: ...
 
+class MaafwProjectV2StatusCall(Protocol):
+    async def __call__(self, request: Any = None) -> dict[str, Any]:
+        "托管的项目副本状态：副本与来源目录、版本、导入时间、上次同步时间。"
+        ...
+
 class MaafwRunV2FinishCall(Protocol):
     async def __call__(self, request: dict[str, Any]) -> dict[str, Any]: ...
 
@@ -75,11 +85,31 @@ class MaafwRunV2PretaskCall(Protocol):
 class MaafwRuntimeV2CheckCall(Protocol):
     async def __call__(self, request: dict[str, Any]) -> dict[str, Any]: ...
 
+class MaafwRuntimeV2PrepareCall(Protocol):
+    async def __call__(self, request: Any = None) -> dict[str, Any]:
+        "作业：准备运行环境；项目没变过时直接沿用上次结果，``force`` 时重新准备。"
+        ...
+
 class MaafwUpdateV2ApplyCall(Protocol):
     async def __call__(self, request: Any = None) -> dict[str, Any]: ...
 
 class MaafwUpdateV2DiscoverCall(Protocol):
     async def __call__(self, request: Any = None) -> dict[str, Any]: ...
+
+class MaafwUpdateV2ManualCall(Protocol):
+    async def __call__(self, request: Any = None) -> dict[str, Any]:
+        "手动检查（``check``）或应用（``apply``）项目更新，做完才返回。"
+        ...
+
+class MaafwUpdateV2ManualJobCall(Protocol):
+    async def __call__(self, request: Any = None) -> dict[str, Any]:
+        "当前或最近一次手动更新的过程与结果，不等它结束。"
+        ...
+
+class MaafwUpdateV2MirrorCdkCall(Protocol):
+    async def __call__(self, request: Any = None) -> dict[str, Any]:
+        "查 Mirror 酱 CDK 的状态与到期时间，不占当日下载额度。"
+        ...
 
 class MaafwProjectUpdateServices(Protocol):
     @overload
@@ -109,6 +139,8 @@ class MaafwProjectUpdateServices(Protocol):
     @overload
     def require(self, name: Literal['maafw.project.v2.finish'], /) -> MaafwProjectV2FinishCall: ...
     @overload
+    def require(self, name: Literal['maafw.project.v2.import'], /) -> MaafwProjectV2ImportCall: ...
+    @overload
     def require(self, name: Literal['maafw.project.v2.open'], /) -> MaafwProjectV2OpenCall: ...
     @overload
     def require(self, name: Literal['maafw.project.v2.peek'], /) -> MaafwProjectV2PeekCall: ...
@@ -121,6 +153,8 @@ class MaafwProjectUpdateServices(Protocol):
     @overload
     def require(self, name: Literal['maafw.project.v2.reserve'], /) -> MaafwProjectV2ReserveCall: ...
     @overload
+    def require(self, name: Literal['maafw.project.v2.status'], /) -> MaafwProjectV2StatusCall: ...
+    @overload
     def require(self, name: Literal['maafw.run.v2.finish'], /) -> MaafwRunV2FinishCall: ...
     @overload
     def require(self, name: Literal['maafw.run.v2.plan'], /) -> MaafwRunV2PlanCall: ...
@@ -129,6 +163,14 @@ class MaafwProjectUpdateServices(Protocol):
     @overload
     def require(self, name: Literal['maafw.runtime.v2.check'], /) -> MaafwRuntimeV2CheckCall: ...
     @overload
+    def require(self, name: Literal['maafw.runtime.v2.prepare'], /) -> MaafwRuntimeV2PrepareCall: ...
+    @overload
     def require(self, name: Literal['maafw.update.v2.apply'], /) -> MaafwUpdateV2ApplyCall: ...
     @overload
     def require(self, name: Literal['maafw.update.v2.discover'], /) -> MaafwUpdateV2DiscoverCall: ...
+    @overload
+    def require(self, name: Literal['maafw.update.v2.manual'], /) -> MaafwUpdateV2ManualCall: ...
+    @overload
+    def require(self, name: Literal['maafw.update.v2.manual_job'], /) -> MaafwUpdateV2ManualJobCall: ...
+    @overload
+    def require(self, name: Literal['maafw.update.v2.mirror_cdk'], /) -> MaafwUpdateV2MirrorCdkCall: ...

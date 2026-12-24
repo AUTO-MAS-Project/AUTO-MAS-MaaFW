@@ -49,6 +49,8 @@ STOP_GRACE: dict[str, float | None] = {
     "view_ensure": None,
     "script_cloned": None,
     "script_removed": None,
+    "editor_import": None,
+    "editor_prepare": None,
 }
 #: 预下载候选（``prefetch_token``）最长留多久：单次使用，24 h 只为防泄漏。
 PREFETCH_TOKEN_TTL_SECONDS = 24 * 3600.0

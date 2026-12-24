@@ -10,12 +10,20 @@ import types
 import typing
 from collections.abc import Mapping
 from datetime import datetime
-from typing import Any, Literal
+from typing import Any, Literal, TypedDict
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 PROJECT = "maafw.project.v1"
 PROJECT_UPDATE = "maafw.project_update.v1"
+
+# 编辑页（托管页、引导页）用的六个服务，专项的面板接口鉴权后原样转发。
+EDITOR_STATUS = "maafw.project.v2.status"
+EDITOR_IMPORT = "maafw.project.v2.import"
+EDITOR_PREPARE = "maafw.runtime.v2.prepare"
+EDITOR_UPDATE = "maafw.update.v2.manual"
+EDITOR_UPDATE_JOB = "maafw.update.v2.manual_job"
+EDITOR_MIRROR_CDK = "maafw.update.v2.mirror_cdk"
 
 CODE_INVALID_REQUEST = "invalid_request"
 #: ``invalid_request`` 的文案前缀；后面接出错字段的路径。
@@ -147,6 +155,95 @@ class ProjectJobRequest(_Request):
     record: ManagedRecordPayload
 
 
+class EditorImportRequest(_Request):
+    """``maafw.project.v2.import``：带 ``source_path`` 是导入 / 换来源；不带（``None``）是跟随来源
+    目录时的「立即同步」。"""
+
+    script_id: str = Field(min_length=1)
+    source_path: str | None = None
+
+
+class EditorPrepareRequest(_Request):
+    """``maafw.runtime.v2.prepare``：``force`` 为真时不看上次结果，重新准备一遍。"""
+
+    script_id: str = Field(min_length=1)
+    force: bool = False
+
+
+class EditorUpdateRequest(_Request):
+    """``maafw.update.v2.manual``：``check`` 只问有没有新版本，``apply`` 下载并换上。"""
+
+    script_id: str = Field(min_length=1)
+    action: Literal["check", "apply"]
+
+
+class EditorMirrorCdkRequest(_Request):
+    """``maafw.update.v2.mirror_cdk``：``cdk`` 是输入框当前值，机密：不进 repr，不进日志。"""
+
+    script_id: str = Field(min_length=1)
+    cdk: str = Field(default="", repr=False)
+
+
+# ---- 编辑页服务的返回（只作说明与类型提示，运行时就是普通字典） ----
+#
+# 失败一律 ``{"ok": False, "code", "message", "detail"}``，``message`` 可以直接给用户看；业务拒绝的
+# ``code`` 是 ``request_failed``，请求格式不对是 ``invalid_request``。
+#
+# ``import`` 与 ``prepare`` 是作业：当场回 ``EditorJobStarted``，之后用
+# ``maafw.job.v2.poll {job_id, cursor, wait}`` 轮询，``done`` 为真时 ``result`` 是 ``EditorReply`` 或
+# 失败结果，取完用 ``maafw.job.v2.close {job_id}`` 关掉。两者都不能停（``can_stop`` 为假）。进度事件是
+# ``{"seq", "at", "type": "progress", "data": EditorImportProgress | EditorPrepareProgress}``。
+
+
+class EditorJobStarted(TypedDict):
+    ok: Literal[True]
+    job_id: str
+    can_stop: Literal[False]
+    stop_grace: None
+
+
+class EditorImportProgress(TypedDict):
+    """只给阶段与数字，文字由面板词表出。``scanning`` 时 ``percent`` 为空。"""
+
+    stage: Literal["scanning", "copying"]
+    percent: float | None
+
+
+class EditorPrepareProgress(TypedDict):
+    """``stage`` 为 ``log`` 时 ``log`` 是一行新增日志；其余阶段带 ``message`` 与总百分比、``log`` 为空。"""
+
+    stage: str
+    status: str
+    message: str
+    percent: float | None
+    log: str | None
+
+
+class EditorReply(TypedDict):
+    """``status`` / ``import`` 的 ``data`` 是 ``MaaFWEmbeddedStatusData``，``prepare`` 是
+    ``MaaFWAgentEnvPrepareData``，``manual_job`` 是 ``MaaFWProjectUpdateJobData``，``mirror_cdk`` 是
+    ``MaaFWMirrorCdkData``（字段名同 HTTP 接口）。失败时这份数据在 ``detail["data"]``。"""
+
+    ok: Literal[True]
+    message: str
+    data: dict[str, Any]
+
+
+class EditorUpdateReply(TypedDict):
+    """``manual`` 成功、失败都带这几项（失败另有 ``code`` 与 ``detail``）。
+
+    ``data`` 是 ``MaaFWProjectUpdateData``，``events`` 是按顺序重放的
+    ``WSMaaFWProjectUpdateProgressData``：``check`` 把整个过程放在这里、``job_id`` 为空；``apply`` 做完
+    才返回，过程经 ``manual_job`` 边做边取，这里是空表。
+    """
+
+    ok: bool
+    message: str
+    job_id: str | None
+    data: dict[str, Any] | None
+    events: list[dict[str, Any]]
+
+
 HANDLE_FAMILIES: dict[tuple[str, str], type[_Request]] = {
     (PROJECT, "open"): OpenStartRequest,
     (PROJECT, "confirm"): ConfirmStartRequest,
@@ -160,7 +257,14 @@ HANDLE_FAMILIES: dict[tuple[str, str], type[_Request]] = {
 }
 #: 没有取消点、不登记 ``_stop`` 的族（实施方案 §3.0）。
 NO_STOP_FAMILIES = frozenset(
-    {"finish", "view_ensure", "script_cloned", "script_removed"}
+    {
+        "finish",
+        "view_ensure",
+        "script_cloned",
+        "script_removed",
+        "editor_import",
+        "editor_prepare",
+    }
 )
 
 #: 服务名（``<前缀>.<操作>``）→ 请求模型。
@@ -173,6 +277,12 @@ REQUEST_MODELS: dict[str, type[_Request]] = {
     f"{PROJECT}.project_context": ProjectContextRequest,
     f"{PROJECT}.project_peek": ScriptRequest,
     f"{PROJECT}.run_reserve": ScriptRequest,
+    EDITOR_STATUS: ScriptRequest,
+    EDITOR_IMPORT: EditorImportRequest,
+    EDITOR_PREPARE: EditorPrepareRequest,
+    EDITOR_UPDATE: EditorUpdateRequest,
+    EDITOR_UPDATE_JOB: ScriptRequest,
+    EDITOR_MIRROR_CDK: EditorMirrorCdkRequest,
 }
 for (_prefix, _family), _model in HANDLE_FAMILIES.items():
     REQUEST_MODELS[f"{_prefix}.{_family}_start"] = _model
@@ -196,9 +306,15 @@ SERVICE_NAMES: tuple[str, ...] = (
     "maafw.project.v2.confirm",
     "maafw.project.v2.repair",
     "maafw.project.v2.finish",
+    EDITOR_STATUS,
+    EDITOR_IMPORT,
     "maafw.update.v2.discover",
     "maafw.update.v2.apply",
+    EDITOR_UPDATE,
+    EDITOR_UPDATE_JOB,
+    EDITOR_MIRROR_CDK,
     "maafw.runtime.v2.check",
+    EDITOR_PREPARE,
     "maafw.run.v2.pretask",
     "maafw.run.v2.plan",
     "maafw.run.v2.finish",
@@ -292,6 +408,12 @@ def record_dict(record: ManagedRecordPayload) -> dict[str, Any]:
 
 __all__ = [
     "CODE_INVALID_REQUEST",
+    "EDITOR_IMPORT",
+    "EDITOR_MIRROR_CDK",
+    "EDITOR_PREPARE",
+    "EDITOR_STATUS",
+    "EDITOR_UPDATE",
+    "EDITOR_UPDATE_JOB",
     "HANDLE_FAMILIES",
     "INVALID_REQUEST_PREFIX",
     "NO_STOP_FAMILIES",
@@ -299,6 +421,11 @@ __all__ = [
     "PROJECT_UPDATE",
     "REQUEST_MODELS",
     "SERVICE_NAMES",
+    "EditorImportProgress",
+    "EditorJobStarted",
+    "EditorPrepareProgress",
+    "EditorReply",
+    "EditorUpdateReply",
     "ManagedRecordPayload",
     "error_entries",
     "invalid_request",

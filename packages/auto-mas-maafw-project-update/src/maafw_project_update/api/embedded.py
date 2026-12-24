@@ -89,6 +89,9 @@ from maafw_project_update.host.update_credentials import (
 EMBEDDED_SCRIPT_BUSY = "托管正在运行，请等运行结束后再导入项目"
 EMBEDDED_COPY_BUSY = "该 MFW 项目正在更新或准备环境，请稍后重试"
 
+#: 导入进度的出口 ``(阶段, 百分比)``：``scanning`` 没有百分比；``copying`` 从工作线程里回调。
+ImportProgress = Callable[[str, float | None], None]
+
 
 async def embedded_status_data(
     script_id: str, script_config: Any
@@ -126,7 +129,9 @@ def _embedded_busy_reason(script_config: Any) -> str:
     )
 
 
-async def _embed_from_source(script_id: str, source_path: str) -> tuple[None, str]:
+async def _embed_from_source(
+    script_id: str, source_path: str, *, progress: ImportProgress | None = None
+) -> tuple[None, str]:
     """导入副本并把报告写回配置。失败时原因原样带出——闸门理由就是用户要看的东西。
 
     副本路径与 `/maafw/update`、`/agent-env/prepare` 共用同一把项目锁：更新落地或
@@ -171,11 +176,13 @@ async def _embed_from_source(script_id: str, source_path: str) -> tuple[None, st
             channel = import_channel(script_id, script_config)
             proxy_url = resolve_update_proxy_url(script_config)
             logger.debug(f"MFW 托管 {script_id} 正在扫描项目目录")
+            if progress is not None:
+                progress("scanning", None)
             imported = await asyncio.to_thread(
                 import_embedded_project,
                 script_id,
                 source_path,
-                progress=_embedded_import_progress(script_id),
+                progress=_embedded_import_progress(script_id, progress),
                 channel=channel,
                 follow_source=follow,
                 proxy_url=proxy_url,
@@ -254,8 +261,10 @@ async def _propagate_view_to_group(script_id: str, channel: str) -> None:
         )
 
 
-def _embedded_import_progress(script_id: str) -> Callable[[int, int], None]:
-    """复制进度在工作线程内写入调试日志，按百分比和时间节流。"""
+def _embedded_import_progress(
+    script_id: str, progress: ImportProgress | None = None
+) -> Callable[[int, int], None]:
+    """复制进度在工作线程内写入调试日志并交给 ``progress``，按百分比和时间节流。"""
 
     last_percent = -1.0
     last_at = 0.0
@@ -268,6 +277,8 @@ def _embedded_import_progress(script_id: str) -> Callable[[int, int], None]:
             return
         last_percent, last_at = percent, now
         logger.debug(f"MFW 托管 {script_id} 正在复制项目文件 {percent:.0f}%")
+        if progress is not None:
+            progress("copying", round(percent, 1))
 
     return on_progress
 
@@ -334,7 +345,12 @@ async def get_embedded_status(script_id: str) -> MaaFWApiReply:
     return MaaFWApiReply(data=await embedded_status_data(script_id, script_config))
 
 
-async def reimport_embedded(script_id: str, source_path: str | None) -> MaaFWApiReply:
+async def reimport_embedded(
+    script_id: str,
+    source_path: str | None,
+    *,
+    progress: ImportProgress | None = None,
+) -> MaaFWApiReply:
     """``/maafw/embedded/reimport``：第一次是导入，之后是换来源或按当前来源重导。
 
     导入成功才把来源写进 Info.Path；失败时旧副本与旧来源都原样不动。
@@ -376,7 +392,7 @@ async def reimport_embedded(script_id: str, source_path: str | None) -> MaaFWApi
     copy_dir = embedded_project_dir(script_id)
     # 换树前记下旧副本钉定的 maafw 版本：重导后版本换了，旧 binding 不必再等宽限
     previous_version = await _previous_maafw_version(copy_dir)
-    _failed, error = await _embed_from_source(script_id, source)
+    _failed, error = await _embed_from_source(script_id, source, progress=progress)
     if error:
         return MaaFWApiReply.error(
             400, f"{failure_prefix}{_import_failure_reason(error)}"
@@ -396,7 +412,9 @@ EMBEDDED_SYNC_UPDATING = "该项目正在更新，等更新完成后再同步"
 EMBEDDED_SYNC_OCCUPIED = "项目正被占用（在准备运行环境或切换版本），请稍后再同步"
 
 
-async def sync_embedded(script_id: str) -> MaaFWApiReply:
+async def sync_embedded(
+    script_id: str, *, progress: ImportProgress | None = None
+) -> MaaFWApiReply:
     """``/maafw/embedded/sync``：跟随来源目录时，按当前来源目录立即重导进私有渠道。
 
     与运行前检查不同，不看签名、一律重导（补上修改时间没变而漏检的改动）；内容与视图相同时
@@ -433,11 +451,13 @@ async def sync_embedded(script_id: str) -> MaaFWApiReply:
         )
     try:
         logger.debug(f"MFW 托管 {script_id} 正在从来源目录同步")
+        if progress is not None:
+            progress("scanning", None)
         imported = await asyncio.to_thread(
             import_embedded_project,
             script_id,
             source,
-            progress=_embedded_import_progress(script_id),
+            progress=_embedded_import_progress(script_id, progress),
             follow_source=True,
             owner=script_config.owner_name,
         )
