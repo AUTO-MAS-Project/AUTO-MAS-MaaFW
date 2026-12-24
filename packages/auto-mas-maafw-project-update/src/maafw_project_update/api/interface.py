@@ -45,6 +45,7 @@ from maafw_interface.runner.game_package import (
     resource_paths_for,
 )
 
+from maafw_project_update._messages import tr
 from maafw_project_update.api.common import (
     MaaFWApiReply,
     logger,
@@ -83,7 +84,7 @@ async def resolve_project_game_package(
         logger.opt(exception=True).warning(
             f"resolve_maafw_game_package失败: {type(exc).__name__}: {exc}"
         )
-        return MaaFWApiReply.error(500, f"推断游戏包名失败: {exc}")
+        return MaaFWApiReply.error(500, tr("interface.packageFailed", reason=exc))
     return MaaFWApiReply(
         data=MaaFWGamePackageData(
             reason=resolution.reason,
@@ -119,10 +120,12 @@ async def preview_project_interface(script_id: str | None, path: str) -> MaaFWAp
         logger.opt(exception=True).warning(
             f"preview_maafw_interface失败: {type(exc).__name__}: {exc}"
         )
-        return MaaFWApiReply.error(500, f"MFW interface 预览失败: {exc}")
+        return MaaFWApiReply.error(500, tr("interface.previewFailed", reason=exc))
 
     return MaaFWApiReply(
-        message=f"已读取 MFW 项目 {data.project.name}，共 {len(data.tasks)} 个任务",
+        message=tr(
+            "interface.previewReady", name=data.project.name, count=len(data.tasks)
+        ),
         data=data,
     )
 
@@ -185,9 +188,9 @@ def maafw_asset_file_path(root: str, asset_path: str) -> Path:
     root_path = Path(root).resolve()
     views_root = embedded_projects_root().resolve()
     if root_path.parent != views_root or not is_embedded_copy_dir_name(root_path.name):
-        raise ValueError("只能读取 MFW 项目副本里的图片")
+        raise ValueError(tr("image.copyOnly"))
     if not root_path.is_dir():
-        raise ValueError("MFW 项目目录不存在")
+        raise ValueError(tr("image.noDirectory"))
 
     normalized_asset_path = asset_path.replace("\\", "/").strip()
     relative_path = Path(normalized_asset_path)
@@ -196,17 +199,17 @@ def maafw_asset_file_path(root: str, asset_path: str) -> Path:
         or relative_path.is_absolute()
         or ".." in relative_path.parts
     ):
-        raise ValueError("MFW 资源路径非法")
+        raise ValueError(tr("image.invalidPath"))
 
     file_path = (root_path / relative_path).resolve()
     # 逐段比对而不是比字符串前缀：符号链接与 ..（上面已挡）之外，
     # 大小写与短路径名的差异也会让前缀比较判错。
     if root_path not in file_path.parents:
-        raise ValueError("MFW 资源路径越界")
+        raise ValueError(tr("image.outside"))
     if file_path.suffix.casefold() not in _MAAFW_IMAGE_SUFFIXES:
-        raise ValueError("仅支持 MFW 图片资源")
+        raise ValueError(tr("image.type"))
     if not file_path.is_file():
-        raise FileNotFoundError("MFW 图片资源不存在")
+        raise FileNotFoundError(tr("image.notFound"))
     return file_path
 
 
@@ -221,18 +224,18 @@ async def maafw_script_icon_file(script_id: str) -> Path:
     try:
         script_config = maafw_managed(script_id)
     except (KeyError, ValueError, TypeError) as exc:
-        raise FileNotFoundError(f"MFW 脚本无效: {exc}") from exc
+        raise FileNotFoundError(tr("project.invalidScript", reason=exc)) from exc
     root_path = resolve_maafw_project_root(script_id, script_config)
     return await asyncio.to_thread(_project_icon_file, root_path)
 
 
 def _project_icon_file(root_path: Path) -> Path:
     if not root_path.is_dir():
-        raise FileNotFoundError("MFW 项目尚未导入")
+        raise FileNotFoundError(tr("image.noProject"))
     try:
         interface = load_interface_model_cached(root_path)
     except (MaaFWInterfaceLoadError, OSError) as exc:
-        raise FileNotFoundError(f"MFW interface 读取失败: {exc}") from exc
+        raise FileNotFoundError(tr("interface.readFailed", reason=exc)) from exc
     # 协议允许 icon 写成 $ 开头的 i18n 键，按项目简体中文语言文件翻过再用。
     # 只在真是 $ 键时才读语言文件：列表每张卡片每次渲染都来取，语言文件可能上百 KB。
     icon = interface.icon
@@ -240,7 +243,7 @@ def _project_icon_file(root_path: Path) -> Path:
         icon = interface_text_translator(root_path, interface)(icon)
     icon = _declared_icon_path(icon or "")
     if not icon:
-        raise FileNotFoundError("MFW 项目没有声明本地图标")
+        raise FileNotFoundError(tr("image.noIcon"))
     try:
         return maafw_asset_file_path(str(root_path), icon)
     except ValueError as exc:

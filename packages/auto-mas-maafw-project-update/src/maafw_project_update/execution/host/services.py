@@ -31,6 +31,8 @@ from maafw_interface.host.service_calls import (
     ServiceJob,
 )
 
+from maafw_project_update._messages import tr
+
 from .. import contract
 from ._sdk import get_logger
 
@@ -411,7 +413,7 @@ class RunnerServices:
         legacy_runs = max(0, active_plan_runs() - service_plans)
         count = len(active_accounts) + legacy_runs
         if count:
-            return [BLOCKER_RUNS.format(count=count)]
+            return [tr("blocker.runs", count=count, fallback=BLOCKER_RUNS)]
         return []
 
 

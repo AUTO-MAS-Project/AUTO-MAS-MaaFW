@@ -42,6 +42,7 @@ from typing import Any
 
 from auto_mas_core.host.utils import get_logger
 
+from maafw_project_update._messages import tr
 from maafw_project_update.core.project_update import payloads
 from maafw_project_update.core.project_update.blob_store import (
     RuntimeBlobStore,
@@ -658,10 +659,7 @@ def _normalize_result(
             message=(
                 getattr(result, "message", "")
                 if getattr(result, "updated", False)
-                else (
-                    f"已切换到 {outcome.version_after}"
-                    "（同项目其他托管已下载过这一版本）"
-                )
+                else tr("update.switchedSharedVersion", version=outcome.version_after)
             ),
         )
     if getattr(result, "updated", False):

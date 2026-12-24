@@ -37,6 +37,7 @@ from maafw_interface.interface.loader import (
 )
 from maafw_interface.log_redact import DETAIL_LOG_PREFIX, mask_home_path
 
+from maafw_project_update._messages import tr
 from maafw_project_update.api.common import (
     MaaFWApiReply,
     maafw_effective_root,
@@ -133,7 +134,7 @@ async def prepare_agent_env(
     if root_path is None:
         return MaaFWApiReply.error(400, error)
     if not root_path.is_dir():
-        return MaaFWApiReply.error(400, "MFW 项目路径不是有效目录，请检查项目目录")
+        return MaaFWApiReply.error(400, tr("env.invalidPath"))
 
     # 与运行、更新共用同一把项目锁：同一目录同时准备/运行会互相踩。
     reservation_key = await try_reserve_project_path(root_path)
@@ -157,19 +158,18 @@ async def prepare_agent_env(
             if busy_cached is not None:
                 prepared_at = str(busy_cached.get("preparedAt") or "")
                 append_log(
-                    "该 MFW 项目正在运行或准备环境；项目文件自上次准备以来没有变化，"
-                    "沿用已就绪的运行环境"
-                    + (f"（上次准备于 {prepared_at}）" if prepared_at else "")
+                    tr("env.busyCached")
+                    + (tr("env.lastPrepared", time=prepared_at) if prepared_at else "")
                 )
                 return MaaFWApiReply(
-                    message="MFW 运行环境已就绪",
+                    message=tr("env.ready"),
                     data=_maafw_agent_env_prepare_data(
                         root_path, busy_cached, logs, cached=True
                     ),
                 )
         return MaaFWApiReply.error(
             409,
-            "该 MFW 项目正在运行、更新或准备环境，请稍后重试",
+            tr("env.busy"),
             MaaFWAgentEnvPrepareData(path=str(root_path), logs=logs),
         )
 
@@ -196,11 +196,11 @@ async def prepare_agent_env(
             if cached_result is not None:
                 prepared_at = str(cached_result.get("preparedAt") or "")
                 append_log(
-                    "项目文件自上次准备以来没有变化，沿用已就绪的运行环境"
-                    + (f"（上次准备于 {prepared_at}）" if prepared_at else "")
+                    tr("env.cached")
+                    + (tr("env.lastPrepared", time=prepared_at) if prepared_at else "")
                 )
                 return MaaFWApiReply(
-                    message="MFW 运行环境已就绪",
+                    message=tr("env.ready"),
                     data=_maafw_agent_env_prepare_data(
                         root_path, cached_result, logs, cached=True
                     ),
@@ -211,7 +211,7 @@ async def prepare_agent_env(
         except MaaFWInterfaceLoadError as exc:
             return MaaFWApiReply.error(
                 400,
-                f"MFW interface 读取失败: {exc}",
+                tr("interface.readFailed", reason=exc),
                 MaaFWAgentEnvPrepareData(path=str(root_path), logs=logs),
             )
 
@@ -274,13 +274,13 @@ async def prepare_agent_env(
                 _maafw_env_logger.error(f"MFW 运行环境准备日志:\n{detail}")
             return MaaFWApiReply.error(
                 500,
-                f"MFW 运行环境准备失败: {exc}",
+                tr("env.prepareFailed", reason=exc),
                 MaaFWAgentEnvPrepareData(path=str(root_path), logs=logs),
             )
     finally:
         await release_project_path(reservation_key)
     return MaaFWApiReply(
-        message="MFW 运行环境已就绪",
+        message=tr("env.ready"),
         data=_maafw_agent_env_prepare_data(
             root_path,
             result,
