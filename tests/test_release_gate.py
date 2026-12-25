@@ -18,8 +18,8 @@ CHECK, EVIDENCE = [
     textwrap.dedent(snippet)
     for snippet in re.findall(r"<<'PY'\n(.*?)\n +PY\n", WORKFLOW, re.S)
 ]
-HOST = re.search(r"HOST_SHA: ([0-9a-f]{40})", WORKFLOW)[1]
-SDK = re.search(r"TARGET_SDK: (\S+)", WORKFLOW)[1]
+HOST = "a" * 40
+SDK = "5.10.0b2"
 ADAPTER = "auto-mas-maafw-adapter"
 
 
@@ -39,6 +39,33 @@ def _wheel(tmp, package=ADAPTER, platform="any", core=f"=={SDK}"):
         plugin_id=package if package == ADAPTER else None,
         version="1.0",
     )
+
+
+def test_sdk_host_uses_wheel_and_unique_official_tag(tmp_path, monkeypatch):
+    monkeypatch.syspath_prepend(str(ROOT / "scripts"))
+    from sdk_host import LIBRARY, PLUGIN, batch_sdk, resolve_host
+
+    project = tmp_path / "pyproject.toml"
+    project.write_text(
+        f'[project]\ndependencies = ["auto-mas-core=={SDK}"]', encoding="utf8"
+    )
+    _wheel(tmp_path, LIBRARY, core="")
+    dist = tmp_path / "dist"
+    assert batch_sdk(dist, project) == SDK
+    _wheel(tmp_path, PLUGIN)
+    version = batch_sdk(dist, project)
+    refs = f"{'b' * 40} refs/tags/sdk/v{SDK}.dev6"
+    with pytest.raises(ValueError, match="唯一"):
+        resolve_host(version, refs)
+    refs += f"\n{HOST} refs/tags/sdk/v{SDK}"
+    assert resolve_host(version, refs) == HOST
+    with pytest.raises(ValueError, match="唯一"):
+        resolve_host(version, refs + f"\n{'c' * 40} refs/tags/sdk/v{SDK}")
+    project.write_text(
+        '[project]\ndependencies = ["auto-mas-core==5.10.0b1"]', encoding="utf8"
+    )
+    with pytest.raises(ValueError, match="不一致"):
+        batch_sdk(dist, project)
 
 
 def _reports(

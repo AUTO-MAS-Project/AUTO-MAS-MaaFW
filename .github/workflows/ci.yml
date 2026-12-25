@@ -17,7 +17,9 @@ jobs:
     name: 两个包全部构建并校验
     runs-on: ubuntu-latest
     outputs:
-      wheel_artifact_id: ${{ steps.distributions.outputs.artifact-id }}
+      host_sha: ${{ steps.host.outputs.sha }}
+      sdk: ${{ steps.host.outputs.sdk }}
+      artifact_name: ${{ steps.host.outputs.artifact_name }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
@@ -58,6 +60,11 @@ jobs:
           "$GITHUB_WORKSPACE/.smoke/bin/python" -I "$GITHUB_WORKSPACE/scripts/smoke_import.py" \
             maafw_interface maafw_project_update.execution.core maafw_project_update.environment.core
       # 公共库部分测试要用真实的 MaaFramework 项目当夹具，CI 上没有，只在本地跑。
+      - name: 按发行包声明匹配官方 SDK 标签
+        id: host
+        run: |
+          python scripts/sdk_host.py
+          echo "artifact_name=python-distributions-$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
       - id: distributions
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
@@ -67,14 +74,17 @@ jobs:
           retention-days: 7
 
   mas-plugin-compliance:
-    name: MAS 插件合规检查
+    name: SDK ${{ needs.build.outputs.sdk }} 合规检查
     needs: build
-    if: github.event_name == 'pull_request'
+    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main'
     permissions:
       contents: read
       actions: read
-    uses: ./.github/workflows/check-wheels.yml
+    uses: AUTO-MAS-Project/AUTO-MAS/.github/workflows/plugin-compliance-wheel-reusable.yml@eab657f2b237258c9d7c833af6767e3ae336d81b # 主仓 #2646，仅固定检查工作流
     with:
-      wheel_artifact_id: ${{ needs.build.outputs.wheel_artifact_id }}
+      wheel_artifact_name: ${{ needs.build.outputs.artifact_name }}
+      host_sha: ${{ needs.build.outputs.host_sha }}
+      report_per_host: true
+      release_mode: false
       expected_wheels: 2
       enforcement: shadow
