@@ -28,7 +28,7 @@
 - 编辑界面退出（前端 ensure）：``mas`` 归档 MAS 编辑页核心字段终态。
 
 MaaFW 与 M9A 同属 MaaFramework 线：没有 per-user ConfigFile 目录，MAS
-账号配置是字段（Info / Task.SelectedPreset / Task.TaskSnapshot / Device 段，
+账号配置是字段（info / Task.SelectedPreset / Task.TaskSnapshot / Device 段，
 随托管保存于 scripts.yaml）；任务队列和设备字段用于构建运行计划，交给 worker 执行。因此 ``mas`` 池是**纯
 字段侧车**（无目录部分），恢复即字段回填 MaaFWUserConfig。``native`` 池 =
 项目 ``config/`` 目录（maa_option.json 等 Toolkit 配置），按视图路径指纹分桶。
@@ -79,8 +79,8 @@ logger = get_logger("MaaFW 配置备份")
 
 # ══════════════════ MAS 账号字段侧车（纯侧车，无目录） ══════════════════
 
-_OVERLAY_INFO_KEYS = ("Id", "Notes")
-"""MAS 账号元信息；账号已加密，侧车写入的是解密后的明文，仅供人读的备份说明"""
+_OVERLAY_INFO_KEYS = {"Id": "id", "Notes": "notes"}
+"""MAS 账号元信息（侧车键 → 配置字段）；账号已加密，侧车写入的是解密后的明文，仅供人读的备份说明"""
 
 _OVERLAY_TASK_KEYS = ("SelectedPreset", "TaskSnapshot")
 """任务快照（UserData.Task：当前 preset 名 + taskOrder/taskChecked/taskOptions JSON）"""
@@ -93,16 +93,12 @@ _OVERLAY_DEVICE_KEYS = (
 )
 """设备覆盖字段（UserData.Device，运行时下发 controller）"""
 
-_OVERLAY_KEY_GROUPS = {
-    "Info": _OVERLAY_INFO_KEYS,
-    "Task": _OVERLAY_TASK_KEYS,
-    "Device": _OVERLAY_DEVICE_KEYS,
+_OVERLAY_FIELDS = {
+    **{key: ("info", field) for key, field in _OVERLAY_INFO_KEYS.items()},
+    **{key: ("Task", key) for key in _OVERLAY_TASK_KEYS},
+    **{key: ("Device", key) for key in _OVERLAY_DEVICE_KEYS},
 }
-"""侧车字段的配置段归属（键名无交集，侧车内平铺存储）"""
-
-_OVERLAY_KEY_GROUP = {
-    key: group for group, keys in _OVERLAY_KEY_GROUPS.items() for key in keys
-}
+"""侧车键 → 账号配置的（分组, 字段）；侧车内平铺存储，键名不随配置字段改名"""
 
 _OVERLAY_FIELD_LABELS = {
     "Id": "账号",
@@ -118,28 +114,28 @@ _OVERLAY_FIELD_LABELS = {
 
 
 def read_overlay_values(config) -> dict:
-    """读取配置对象的 MAS 页面核心字段（鸭子类型，仅需 ``get(group, key)``）。
+    """读取账号配置的 MAS 页面核心字段。
 
     值为 ``None``（配置项不存在）的键不纳入侧车。
     """
 
     values: dict = {}
-    for group, keys in _OVERLAY_KEY_GROUPS.items():
-        for key in keys:
-            if (value := getattr(getattr(config, group), key)) is not None:
-                values[key] = value
+    for key, (group, field) in _OVERLAY_FIELDS.items():
+        if (value := getattr(getattr(config, group), field)) is not None:
+            values[key] = value
     return values
 
 
 def group_overlay(overlay: dict) -> dict[str, dict]:
-    """把平铺的侧车字段按配置段分组（恢复回填 MaaFWUserConfig 用）。
+    """把平铺的侧车字段还原成账号配置的分组和字段（恢复回填 MaaFWUserConfig 用）。
 
     未登记的键按 Task 归组，兼容旧侧车留下的字段。
     """
 
     grouped: dict[str, dict] = {}
     for key, value in overlay.items():
-        grouped.setdefault(_OVERLAY_KEY_GROUP.get(key, "Task"), {})[key] = value
+        group, field = _OVERLAY_FIELDS.get(key, ("Task", key))
+        grouped.setdefault(group, {})[field] = value
     return grouped
 
 

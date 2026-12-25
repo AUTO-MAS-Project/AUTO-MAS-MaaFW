@@ -46,6 +46,7 @@ from maafw_interface.interface.preview import (
 )
 from maafw_interface.log_redact import mask_home_path
 
+from maafw_project_update._messages import tr
 from maafw_project_update.api.common import (
     MaaFWApiReply,
     logger,
@@ -88,6 +89,9 @@ from maafw_project_update.host.update_credentials import (
 EMBEDDED_SCRIPT_BUSY = "托管正在运行，请等运行结束后再导入项目"
 EMBEDDED_COPY_BUSY = "该 MFW 项目正在更新或准备环境，请稍后重试"
 
+#: 导入进度的出口 ``(阶段, 百分比)``：``scanning`` 没有百分比；``copying`` 从工作线程里回调。
+ImportProgress = Callable[[str, float | None], None]
+
 
 async def embedded_status_data(
     script_id: str, script_config: Any
@@ -118,10 +122,16 @@ def _pick_projection_fields(report: Mapping[str, Any]) -> dict[str, Any]:
 def _embedded_busy_reason(script_config: Any) -> str:
     """运行中不许动副本：换树会让正在跑的 worker 失去资源，写配置也会被锁拒绝。"""
 
-    return EMBEDDED_SCRIPT_BUSY if getattr(script_config, "is_locked", False) else ""
+    return (
+        tr("import.scriptBusy", fallback=EMBEDDED_SCRIPT_BUSY)
+        if getattr(script_config, "is_locked", False)
+        else ""
+    )
 
 
-async def _embed_from_source(script_id: str, source_path: str) -> tuple[None, str]:
+async def _embed_from_source(
+    script_id: str, source_path: str, *, progress: ImportProgress | None = None
+) -> tuple[None, str]:
     """导入副本并把报告写回配置。失败时原因原样带出——闸门理由就是用户要看的东西。
 
     副本路径与 `/maafw/update`、`/agent-env/prepare` 共用同一把项目锁：更新落地或
@@ -144,8 +154,8 @@ async def _embed_from_source(script_id: str, source_path: str) -> tuple[None, st
 
     reservation = await try_reserve_project_path(embedded_project_dir(script_id))
     if reservation is None:
-        log_failure(EMBEDDED_COPY_BUSY)
-        return None, EMBEDDED_COPY_BUSY
+        log_failure(tr("import.copyBusy", fallback=EMBEDDED_COPY_BUSY))
+        return None, tr("import.copyBusy", fallback=EMBEDDED_COPY_BUSY)
 
     async def complete_import() -> str:
         nonlocal channel, script_name
@@ -155,8 +165,8 @@ async def _embed_from_source(script_id: str, source_path: str) -> tuple[None, st
         assert owner is not None
         config_ticket = await owners.lock_managed(owner, script_id)
         if config_ticket is None:
-            log_failure(EMBEDDED_SCRIPT_BUSY)
-            return EMBEDDED_SCRIPT_BUSY
+            log_failure(tr("import.scriptBusy", fallback=EMBEDDED_SCRIPT_BUSY))
+            return tr("import.scriptBusy", fallback=EMBEDDED_SCRIPT_BUSY)
         try:
             # 锁住之后再读一次：拿锁那一下让出过事件循环
             script_config = maafw_managed(script_id)
@@ -166,11 +176,13 @@ async def _embed_from_source(script_id: str, source_path: str) -> tuple[None, st
             channel = import_channel(script_id, script_config)
             proxy_url = resolve_update_proxy_url(script_config)
             logger.debug(f"MFW 托管 {script_id} 正在扫描项目目录")
+            if progress is not None:
+                progress("scanning", None)
             imported = await asyncio.to_thread(
                 import_embedded_project,
                 script_id,
                 source_path,
-                progress=_embedded_import_progress(script_id),
+                progress=_embedded_import_progress(script_id, progress),
                 channel=channel,
                 follow_source=follow,
                 proxy_url=proxy_url,
@@ -249,8 +261,10 @@ async def _propagate_view_to_group(script_id: str, channel: str) -> None:
         )
 
 
-def _embedded_import_progress(script_id: str) -> Callable[[int, int], None]:
-    """复制进度在工作线程内写入调试日志，按百分比和时间节流。"""
+def _embedded_import_progress(
+    script_id: str, progress: ImportProgress | None = None
+) -> Callable[[int, int], None]:
+    """复制进度在工作线程内写入调试日志并交给 ``progress``，按百分比和时间节流。"""
 
     last_percent = -1.0
     last_at = 0.0
@@ -263,6 +277,8 @@ def _embedded_import_progress(script_id: str) -> Callable[[int, int], None]:
             return
         last_percent, last_at = percent, now
         logger.debug(f"MFW 托管 {script_id} 正在复制项目文件 {percent:.0f}%")
+        if progress is not None:
+            progress("copying", round(percent, 1))
 
     return on_progress
 
@@ -325,11 +341,16 @@ async def get_embedded_status(script_id: str) -> MaaFWApiReply:
     try:
         script_config = maafw_managed(script_id)
     except (KeyError, ValueError, TypeError) as exc:
-        return MaaFWApiReply.error(400, f"MFW 脚本无效: {exc}")
+        return MaaFWApiReply.error(400, tr("project.invalidScript", reason=exc))
     return MaaFWApiReply(data=await embedded_status_data(script_id, script_config))
 
 
-async def reimport_embedded(script_id: str, source_path: str | None) -> MaaFWApiReply:
+async def reimport_embedded(
+    script_id: str,
+    source_path: str | None,
+    *,
+    progress: ImportProgress | None = None,
+) -> MaaFWApiReply:
     """``/maafw/embedded/reimport``：第一次是导入，之后是换来源或按当前来源重导。
 
     导入成功才把来源写进 Info.Path；失败时旧副本与旧来源都原样不动。
@@ -338,16 +359,16 @@ async def reimport_embedded(script_id: str, source_path: str | None) -> MaaFWApi
     try:
         script_config = maafw_managed(script_id)
     except (KeyError, ValueError, TypeError) as exc:
-        return MaaFWApiReply.error(400, f"MFW 脚本无效: {exc}")
+        return MaaFWApiReply.error(400, tr("project.invalidScript", reason=exc))
     if busy := _embedded_busy_reason(script_config):
         return MaaFWApiReply.error(400, busy)
     source = str(source_path or "").strip()
     # 同一个端点也承担第一次导入：没导入过就不说「重新」。前缀只加这一层，内层的
     # 「导入失败：」去掉（见 _import_failure_reason）
     failure_prefix = (
-        "重新导入失败："
+        tr("import.reimportPrefix")
         if str(script_config.Embedded.ImportedAt or "").strip()
-        else "导入失败："
+        else tr("import.importPrefix")
     )
     # 来源最后要写进 Info.Path，先按它的校验器过一遍（系统目录、AUTO-MAS 自己的目录不收）：
     # 拖到复制之后才发现，副本已经换成新项目、来源却写不进去，端点还会直接 500。
@@ -371,7 +392,7 @@ async def reimport_embedded(script_id: str, source_path: str | None) -> MaaFWApi
     copy_dir = embedded_project_dir(script_id)
     # 换树前记下旧副本钉定的 maafw 版本：重导后版本换了，旧 binding 不必再等宽限
     previous_version = await _previous_maafw_version(copy_dir)
-    _failed, error = await _embed_from_source(script_id, source)
+    _failed, error = await _embed_from_source(script_id, source, progress=progress)
     if error:
         return MaaFWApiReply.error(
             400, f"{failure_prefix}{_import_failure_reason(error)}"
@@ -382,7 +403,7 @@ async def reimport_embedded(script_id: str, source_path: str | None) -> MaaFWApi
     data = await embedded_status_data(script_id, maafw_managed(script_id))
     # 副本、来源、省了多少这些细节只进运行环境日志（见 embedded_summary_lines），
     # 页面上就是一句「项目已导入」
-    return MaaFWApiReply(message="项目已导入", data=data)
+    return MaaFWApiReply(message=tr("import.done"), data=data)
 
 
 EMBEDDED_SYNC_NOT_FOLLOWING = "没有开启「跟随来源目录（开发者模式）」，不能立即同步"
@@ -391,7 +412,9 @@ EMBEDDED_SYNC_UPDATING = "该项目正在更新，等更新完成后再同步"
 EMBEDDED_SYNC_OCCUPIED = "项目正被占用（在准备运行环境或切换版本），请稍后再同步"
 
 
-async def sync_embedded(script_id: str) -> MaaFWApiReply:
+async def sync_embedded(
+    script_id: str, *, progress: ImportProgress | None = None
+) -> MaaFWApiReply:
     """``/maafw/embedded/sync``：跟随来源目录时，按当前来源目录立即重导进私有渠道。
 
     与运行前检查不同，不看签名、一律重导（补上修改时间没变而漏检的改动）；内容与视图相同时
@@ -402,29 +425,39 @@ async def sync_embedded(script_id: str) -> MaaFWApiReply:
     try:
         script_config = maafw_managed(script_id)
     except (KeyError, ValueError, TypeError) as exc:
-        return MaaFWApiReply.error(400, f"MFW 脚本无效: {exc}")
+        return MaaFWApiReply.error(400, tr("project.invalidScript", reason=exc))
     if not follow_source_enabled(script_config):
-        return MaaFWApiReply.error(400, EMBEDDED_SYNC_NOT_FOLLOWING)
+        return MaaFWApiReply.error(
+            400, tr("sync.notFollowing", fallback=EMBEDDED_SYNC_NOT_FOLLOWING)
+        )
     if getattr(script_config, "is_locked", False):
-        return MaaFWApiReply.error(400, EMBEDDED_SYNC_RUNNING)
+        return MaaFWApiReply.error(
+            400, tr("sync.scriptRunning", fallback=EMBEDDED_SYNC_RUNNING)
+        )
     source = str(script_config.Info.Path or "").strip()
     if not source or not await asyncio.to_thread(lambda: Path(source).is_dir()):
         return MaaFWApiReply.error(
-            400, f"来源目录不在：{source or '（未设置）'}，无法同步"
+            400, tr("sync.sourceMissing", path=source or tr("general.notSet"))
         )
     view = embedded_project_dir(script_id)
     if is_project_updating(view):
-        return MaaFWApiReply.error(400, EMBEDDED_SYNC_UPDATING)
+        return MaaFWApiReply.error(
+            400, tr("sync.updating", fallback=EMBEDDED_SYNC_UPDATING)
+        )
     reservation = await try_reserve_project_path(view)
     if reservation is None:
-        return MaaFWApiReply.error(400, EMBEDDED_SYNC_OCCUPIED)
+        return MaaFWApiReply.error(
+            400, tr("sync.busy", fallback=EMBEDDED_SYNC_OCCUPIED)
+        )
     try:
         logger.debug(f"MFW 托管 {script_id} 正在从来源目录同步")
+        if progress is not None:
+            progress("scanning", None)
         imported = await asyncio.to_thread(
             import_embedded_project,
             script_id,
             source,
-            progress=_embedded_import_progress(script_id),
+            progress=_embedded_import_progress(script_id, progress),
             follow_source=True,
             owner=script_config.owner_name,
         )
@@ -434,14 +467,18 @@ async def sync_embedded(script_id: str) -> MaaFWApiReply:
                 redact_text(f"MFW 托管 {script_id} 从 {source} 立即同步失败：{exc}")
             )
         )
-        return MaaFWApiReply.error(400, f"同步失败：{_import_failure_reason(str(exc))}")
+        return MaaFWApiReply.error(
+            400, tr("sync.failed", reason=_import_failure_reason(str(exc)))
+        )
     except Exception as exc:  # noqa: BLE001 - 文件系统异常也要原样给用户
         logger.opt(exception=True).warning(
             mask_home_path(
                 redact_text(f"MFW 托管 {script_id} 从 {source} 立即同步失败：{exc}")
             )
         )
-        return MaaFWApiReply.error(400, f"同步失败：{type(exc).__name__}: {exc}")
+        return MaaFWApiReply.error(
+            400, tr("sync.exception", kind=type(exc).__name__, reason=exc)
+        )
     finally:
         await release_project_path(reservation)
     message = describe_follow_source_sync(
@@ -478,10 +515,7 @@ def _source_path_error(script_id: str, source: str) -> str | None:
     check = owners.check_source_path(owner, script_id, source)
     if check.status == "cleared":
         # 路径校验器不收的来源直接清空、不抛原因，这里按同一套规则补上为什么被拒。
-        return (
-            _describe_source_path_error(source, "")
-            or "来源路径无效，请重新选择项目目录"
-        )
+        return _describe_source_path_error(source, "") or tr("import.invalidSource")
     if check.status == "error":
         return _describe_source_path_error(source, check.detail)
     return None
@@ -491,28 +525,23 @@ def _describe_source_path_error(source: str, raw: str) -> str:
     """校验器的原话是给配置项写的（「项目根目录」指 AUTO-MAS 自己的目录），换成导入时的说法。"""
 
     if "驱动器根目录" in raw:
-        return (
-            "不能直接选择驱动器根目录，请选择解压后直接包含 interface.json 的那一层目录"
-        )
+        return tr("import.driveRoot")
     try:
         resolved = Path(source).resolve()
         # 盘根先判：AUTO-MAS 所在盘的盘根也是安装目录的上层，不先判会被说成「移出 AUTO-MAS 目录」
         if resolved == Path(resolved.anchor):
-            return "不能直接选择驱动器根目录，请选择解压后直接包含 interface.json 的那一层目录"
+            return tr("import.driveRoot")
         install = Path.cwd().resolve()
         if (
             resolved == install
             or resolved.is_relative_to(install)
             or install.is_relative_to(resolved)
         ):
-            return (
-                "项目目录不能放在 AUTO-MAS 的安装目录里，也不能是它的上层目录；"
-                "请把项目移出 AUTO-MAS 目录后再选择"
-            )
+            return tr("import.installDirectory")
     except (OSError, ValueError, RuntimeError):
         pass
     if "系统" in raw:
-        return "不能选择系统目录，请把项目放到普通目录后再选择"
+        return tr("import.systemDirectory")
     return raw
 
 
@@ -581,56 +610,75 @@ def embedded_summary_lines(script_id: str) -> list[str]:
 
     origin: list[str] = []
     if status.get("sourceForm"):
-        origin.append("源码形态，始终跟随来源目录")
+        origin.append(tr("import.statusSource"))
     if status.get("sourcePath"):
-        origin.append(f"来源 {status['sourcePath']}")
+        origin.append(tr("import.statusOrigin", path=status["sourcePath"]))
         if not status.get("sourceExists"):
-            origin.append("来源目录已不存在，副本照常运行与更新")
+            origin.append(tr("import.statusMissing"))
     # 记的是导入那一刻来源目录的版本；副本之后自己更新过的话，界面表头显示的才是现在的版本
     if status.get("sourceVersion"):
-        origin.append(f"导入时版本 {status['sourceVersion']}")
+        origin.append(tr("import.statusVersion", version=status["sourceVersion"]))
     imported_at = str(status.get("importedAt") or "")
     if imported_at:
-        origin.append(f"导入于 {imported_at[:19].replace('T', ' ')}")
+        origin.append(tr("import.statusTime", time=imported_at[:19].replace("T", " ")))
+    location = tr("import.statusPath", path=status["copyPath"])
     lines = [
-        f"项目已导入到 AUTO-MAS 目录 {status['copyPath']}"
-        + (f"（{'，'.join(origin)}）" if origin else "")
+        tr(
+            "general.detail",
+            message=location,
+            detail=tr("general.originSeparator").join(origin),
+        )
+        if origin
+        else location
     ]
 
     details: list[str] = []
     payload_size = _format_bytes(report.get("payloadSizeBytes"))
     source_size = _format_bytes(report.get("sourceSizeBytes"))
     if payload_size and source_size:
-        details.append(f"副本 {payload_size}，来源 {source_size}")
+        details.append(
+            tr("import.statusSizes", copySize=payload_size, sourceSize=source_size)
+        )
     shared = report.get("sharedBytes")
     if shared:
-        details.append(f"与其它副本共用 {_format_bytes(shared)}")
+        details.append(tr("import.statusShared", size=_format_bytes(shared)))
     families = report.get("shellFamilies")
     if isinstance(families, list) and families:
-        details.append(f"外壳 {' / '.join(str(f) for f in families)} 未带入")
+        details.append(
+            tr("import.statusShells", families=" / ".join((str(f) for f in families)))
+        )
     bundled: list[str] = []
     if report.get("bundledMaaFWVersion"):
         bundled.append(f"MaaFramework {report['bundledMaaFWVersion']}")
     if report.get("bundledPythonVersion"):
         bundled.append(f"Python {report['bundledPythonVersion']}")
     if bundled:
-        details.append(f"项目自带 {'、'.join(bundled)}")
+        details.append(
+            tr(
+                "import.statusBundled",
+                components=tr("general.listSeparator").join(bundled),
+            )
+        )
     unavailable = report.get("unavailableResources")
     if isinstance(unavailable, list) and unavailable:
         details.append(
-            f"发行包缺少资源 {'、'.join(str(name) for name in unavailable)} 的目录，"
-            "选这些资源无法运行"
+            tr(
+                "import.statusResources",
+                resources=tr("general.listSeparator").join(
+                    (str(name) for name in unavailable)
+                ),
+            )
         )
     current = str(status.get("version") or "")
     if current:
         siblings = int(status.get("siblingCount") or 0)
         details.append(
-            f"当前版本 {current}（与 {siblings} 个脚本共用）"
+            tr("import.statusSharedVersion", version=current, count=siblings)
             if siblings
-            else f"当前版本 {current}"
+            else tr("import.statusCurrentVersion", version=current)
         )
     if details:
-        lines.append("；".join(details))
+        lines.append(tr("general.detailSeparator").join(details))
     source = str(status.get("sourcePath") or "")
     lines.extend(
         _view_architecture_warnings(
@@ -751,9 +799,9 @@ async def clone_embedded(script_id: str, source_script_id: str) -> MaaFWApiReply
         script_config = maafw_managed(script_id)
         source_config = maafw_managed(source_script_id)
     except (KeyError, ValueError, TypeError) as exc:
-        return MaaFWApiReply.error(400, f"MFW 脚本无效: {exc}")
+        return MaaFWApiReply.error(400, tr("project.invalidScript", reason=exc))
     if script_id == source_script_id:
-        return MaaFWApiReply.error(400, "不能复用脚本自己的项目")
+        return MaaFWApiReply.error(400, tr("import.cannotCloneSelf"))
     if busy := _embedded_busy_reason(script_config):
         return MaaFWApiReply.error(400, busy)
     # 特调托管只收它那种项目：按源托管的视图（没有就按它的来源目录）判，不是就什么都不建
@@ -777,7 +825,9 @@ async def clone_embedded(script_id: str, source_script_id: str) -> MaaFWApiReply
     # 源在运行 / 更新 / 准备环境都不影响。目标正被别的入口导入时不能同时写。
     target_reservation = await try_reserve_project_path(target_dir)
     if target_reservation is None:
-        return MaaFWApiReply.error(400, EMBEDDED_COPY_BUSY)
+        return MaaFWApiReply.error(
+            400, tr("import.copyBusy", fallback=EMBEDDED_COPY_BUSY)
+        )
     source_path = str(source_config.Info.Path or "").strip()
     imported: dict[str, Any] | None = None
     try:
@@ -800,9 +850,7 @@ async def clone_embedded(script_id: str, source_script_id: str) -> MaaFWApiReply
             if not source_path or not await asyncio.to_thread(
                 lambda: Path(source_path).is_dir()
             ):
-                raise EmbeddedProjectError(
-                    f"{exc}，所选脚本的来源目录也不在了"
-                ) from exc
+                raise EmbeddedProjectError(tr("import.sourceGone", reason=exc)) from exc
             imported = await asyncio.to_thread(
                 import_embedded_project,
                 script_id,
@@ -840,7 +888,7 @@ async def clone_embedded(script_id: str, source_script_id: str) -> MaaFWApiReply
     finally:
         await release_project_path(target_reservation)
     if not cloned:
-        return MaaFWApiReply.error(400, "所选脚本的项目文件已不可用")
+        return MaaFWApiReply.error(400, tr("import.cloneUnavailable"))
 
     # 克隆期间源托管可能被改过：写回前再经源的属主读一次（源已删掉就用开头那份）
     try:
@@ -865,17 +913,11 @@ async def clone_embedded(script_id: str, source_script_id: str) -> MaaFWApiReply
     source_name = str(source_config.Info.Name or source_script_id[:8])
     if imported is not None:
         if (imported.get("report") or {}).get("sourceForm"):
-            message = (
-                f"「{source_name}」是源码形态，没有正式版本可复用，已按它的来源目录导入"
-                "（同样始终跟随来源目录）"
-            )
+            message = tr("import.clonedSource", name=source_name)
         else:
-            message = (
-                f"「{source_name}」开着开发者模式、本机还没有正式版本可复用，"
-                "已按它的来源目录正常导入"
-            )
+            message = tr("import.clonedDeveloper", name=source_name)
         return MaaFWApiReply(message=message, data=data)
     return MaaFWApiReply(
-        message=f"已复用「{source_name}」的项目",
+        message=tr("import.cloned", name=source_name),
         data=data,
     )

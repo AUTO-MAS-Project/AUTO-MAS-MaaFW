@@ -45,6 +45,7 @@ from maafw_interface.interface.loader import (
 )
 from maafw_interface.log_redact import DETAIL_LOG_PREFIX
 
+from maafw_project_update._messages import tr
 from maafw_project_update.api.common import (
     MaaFWApiReply,
     logger,
@@ -125,10 +126,10 @@ def describe_update_busy(root_path: Path, *, script_running: bool) -> str:
     """
 
     if is_project_updating(root_path):
-        return UPDATE_PROJECT_UPDATING
+        return tr("update.updating", fallback=UPDATE_PROJECT_UPDATING)
     if script_running:
-        return UPDATE_SCRIPT_BUSY
-    return UPDATE_PROJECT_OCCUPIED
+        return tr("update.running", fallback=UPDATE_SCRIPT_BUSY)
+    return tr("update.occupied", fallback=UPDATE_PROJECT_OCCUPIED)
 
 
 def _maafw_httpx_proxy(proxy_url: str | None) -> Any:
@@ -174,6 +175,12 @@ def _maafw_update_extra_fields(result: Any) -> dict[str, Any]:
     }
 
 
+def _result_message(result: Any) -> str:
+    """保留本插件的消息键直到展示；外部文案仍按原文返回。"""
+    value = getattr(result, "message", "") or ""
+    return value if isinstance(value, str) else str(value)
+
+
 def _maafw_update_message_with_cdk(message: str, extra: dict[str, Any]) -> str:
     """CDK 状态异常时把提示原文附到摘要里。
 
@@ -184,7 +191,7 @@ def _maafw_update_message_with_cdk(message: str, extra: dict[str, Any]) -> str:
     status = extra.get("cdkStatus")
     cdk_message = extra.get("cdkMessage")
     if status and status not in _MAAFW_CDK_QUIET_STATUSES and cdk_message:
-        return f"{message}（{cdk_message}）"
+        return tr("general.detail", message=message, detail=cdk_message)
     return message
 
 
@@ -223,7 +230,7 @@ def _maafw_update_source_config(script_config: Any) -> dict[str, str]:
 
 
 def _describe_group_ahead(version: str) -> str:
-    return f"同项目的其他托管已更新到 {version}，点「更新」即可切换（无需下载）"
+    return tr("update.groupAhead", version=version)
 
 
 def _group_ahead_version(root_path: Path, channel: str) -> str | None:
@@ -405,15 +412,15 @@ async def _open_update_request(
     try:
         script_config = maafw_managed(script_id)
     except (KeyError, ValueError, TypeError) as exc:
-        return MaaFWApiReply.error(400, f"MFW 脚本无效: {exc}")
+        return MaaFWApiReply.error(400, tr("project.invalidScript", reason=exc))
     if follow_source_enabled(script_config):
         # 开发者模式以来源目录为准：检查与应用都不做，别把开发者的改动换成发行版；源码形态
         # 本来就没有发行包可更新。
         return MaaFWApiReply.error(
             400,
-            UPDATE_SOURCE_FORM
+            tr("update.sourceCheckout", fallback=UPDATE_SOURCE_FORM)
             if is_source_form(script_config)
-            else UPDATE_FOLLOW_SOURCE,
+            else tr("update.following", fallback=UPDATE_FOLLOW_SOURCE),
         )
 
     root_path, error = await maafw_effective_root(script_id, "")
@@ -423,19 +430,18 @@ async def _open_update_request(
         # 有效根是 MAS 管理的项目副本，不是 Info.Path，别让用户去查配置键。
         return MaaFWApiReply.error(
             400,
-            "找不到项目文件。请关闭本页后重新打开，MAS 会尝试自动修复；"
-            "仍不行就新建托管重新导入",
+            tr("update.missingFiles"),
         )
 
     try:
         interface = await asyncio.to_thread(load_interface_model_cached, root_path)
     except MaaFWInterfaceLoadError as exc:
-        return MaaFWApiReply.error(400, f"MFW interface 读取失败: {exc}")
+        return MaaFWApiReply.error(400, tr("interface.readFailed", reason=exc))
     except Exception as exc:
         logger.opt(exception=True).warning(
             f"update_maafw_project失败: {type(exc).__name__}: {exc}"
         )
-        return MaaFWApiReply.error(500, f"MFW interface 读取失败: {exc}")
+        return MaaFWApiReply.error(500, tr("interface.readFailed", reason=exc))
 
     source_config = _maafw_update_source_config(script_config)
     # 代理按托管级解析（留空跟随全局），与运行前自动更新同一口径；地址可能带
@@ -494,14 +500,19 @@ async def _check_project_update(req: _UpdateRequest) -> MaaFWApiReply:
         # 查不了时核心包只记一行「跳过更新检查」、返回 None，过去被当成「已是最新」。
         if group_version:
             return _reply_group_ahead(req, group_version)
-        _maafw_update_logger.info(f"{UPDATE_NO_MIRRORCHYAN_RID}: {req.script_id}")
-        req.panel.finished(success=False, message=UPDATE_NO_MIRRORCHYAN_RID)
+        _maafw_update_logger.info(
+            f"{tr('update.noMirror', fallback=UPDATE_NO_MIRRORCHYAN_RID)}: {req.script_id}"
+        )
+        req.panel.finished(
+            success=False,
+            message=tr("update.noMirror", fallback=UPDATE_NO_MIRRORCHYAN_RID),
+        )
         return MaaFWApiReply(
-            message=UPDATE_NO_MIRRORCHYAN_RID,
+            message=tr("update.noMirror", fallback=UPDATE_NO_MIRRORCHYAN_RID),
             data=MaaFWProjectUpdateData(
                 checked=False,
                 currentVersion=req.current_version,
-                skippedReason=UPDATE_NO_MIRRORCHYAN_RID,
+                skippedReason=tr("update.noMirror", fallback=UPDATE_NO_MIRRORCHYAN_RID),
             ),
         )
     discovered = await _discover_update(req, group_version)
@@ -552,14 +563,14 @@ async def _discover_update(
             allow_misnumbered_rollback=True,
         )
     except MaaFWProjectUpdateError as exc:
-        message = f"MFW 更新检查失败: {exc}"
+        message = tr("update.checkFailed", reason=exc)
         req.panel.finished(success=False, message=message)
         return MaaFWApiReply.error(400, message)
     except Exception as exc:
         logger.opt(exception=True).warning(
             f"update_maafw_project失败: {type(exc).__name__}: {exc}"
         )
-        message = f"MFW 更新检查失败: {exc}"
+        message = tr("update.checkFailed", reason=exc)
         req.panel.finished(success=False, message=message)
         return MaaFWApiReply.error(500, message)
     return discovery, skipped
@@ -584,7 +595,7 @@ def _reply_nothing_discovered(
                 skippedReason=message,
             ),
         )
-    message = f"MFW 项目已是最新版本: {req.current_version or '未知'}"
+    message = tr("update.current", version=req.current_version or tr("general.unknown"))
     req.panel.finished(success=True, message=message)
     return MaaFWApiReply(
         message=message,
@@ -612,15 +623,21 @@ def _reply_discovered(
     installable = bool(getattr(discovery, "installable", False))
     latest_version = getattr(discovery, "version", None) or extra["versionName"]
     extra["versionName"] = extra["versionName"] or latest_version
-    message = (
-        f"发现 MFW 项目新版本: {req.current_version or '未知'} -> {latest_version}"
+    message = tr(
+        "update.available",
+        current=req.current_version or tr("general.unknown"),
+        latest=latest_version,
     )
     unavailable_reason = getattr(discovery, "unavailable_reason", "")
     if not installable and unavailable_reason:
-        message = f"{message}（暂无可安装更新包: {unavailable_reason}）"
+        message = tr("update.noPackage", message=message, reason=unavailable_reason)
         if group_version:
             # 远端的装不了，但同项目其他托管已有更新的版本：「更新」能先切过去。
-            message = f"{message}；{_describe_group_ahead(group_version)}"
+            message = tr(
+                "general.moreDetail",
+                first=message,
+                second=_describe_group_ahead(group_version),
+            )
             installable = True
     req.panel.finished(
         success=True,
@@ -676,12 +693,12 @@ async def _apply_project_update(req: _UpdateRequest) -> MaaFWApiReply:
         if exc.project_lock_busy:
             # 占着谱系锁的可能是同项目另一个脚本的手动 / 自动更新或补齐，原文已说清是谁。
             return MaaFWApiReply.error(409, str(exc))
-        return MaaFWApiReply.error(400, f"MFW 项目更新失败: {exc}")
+        return MaaFWApiReply.error(400, tr("update.failed", reason=exc))
     except Exception as exc:
         logger.opt(exception=True).warning(
             f"update_maafw_project失败: {type(exc).__name__}: {exc}"
         )
-        return MaaFWApiReply.error(500, f"MFW 项目更新失败: {exc}")
+        return MaaFWApiReply.error(500, tr("update.failed", reason=exc))
     finally:
         end_project_updating(updating_key)
         await release_project_path(apply_reservation)
@@ -728,7 +745,7 @@ async def _run_apply(req: _UpdateRequest) -> tuple[Any, str | None] | MaaFWApiRe
     try:
         outcome = await session.run(_apply_core_call(req, session, route.root))
     except EmbeddedProjectError as exc:
-        return MaaFWApiReply.error(400, f"MFW 项目更新失败: {exc}")
+        return MaaFWApiReply.error(400, tr("update.failed", reason=exc))
     if outcome.updated:
         # 切完就在自己这段预约里确认一次运行环境再放手：前端随后那次 prepare 会被
         # 「环境已就绪」短路（页面记的路径没变），不能指望它接。
@@ -738,11 +755,12 @@ async def _run_apply(req: _UpdateRequest) -> tuple[Any, str | None] | MaaFWApiRe
     if outcome.updated and not outcome.registered_id:
         # 第 1 步组同步就切到了同项目其他托管已有的版本，核心包随后的收尾说的是远端
         # （「已是最新」或「没有可安装的更新包」，后者按失败显示）：结论以切换为准。
-        req.panel.finished(
-            success=True, message=str(getattr(outcome.result, "message", "") or "")
-        )
+        req.panel.finished(success=True, message=_result_message(outcome.result))
     elif not outcome.updated and not req.can_check:
-        req.panel.finished(success=False, message=UPDATE_NO_MIRRORCHYAN_RID)
+        req.panel.finished(
+            success=False,
+            message=tr("update.noMirror", fallback=UPDATE_NO_MIRRORCHYAN_RID),
+        )
     return outcome, previous_version
 
 
@@ -834,9 +852,9 @@ async def _after_apply(
 def _apply_reply(req: _UpdateRequest, outcome: Any) -> MaaFWApiReply:
     result = outcome.result
     extra = _maafw_update_extra_fields(result)
-    message = str(getattr(result, "message", "") or "") or "MFW 项目更新完成"
+    message = _result_message(result) or tr("update.finished")
     if not outcome.updated and not req.can_check:
-        message = UPDATE_NO_MIRRORCHYAN_RID
+        message = tr("update.noMirror", fallback=UPDATE_NO_MIRRORCHYAN_RID)
     return MaaFWApiReply(
         message=_maafw_update_message_with_cdk(message, extra),
         data=MaaFWProjectUpdateData(
@@ -870,7 +888,7 @@ async def query_mirror_cdk(script_id: str, cdk: str) -> MaaFWApiReply:
     try:
         script_config = maafw_managed(script_id)
     except (KeyError, ValueError, TypeError) as exc:
-        return MaaFWApiReply.error(400, f"MFW 脚本无效: {exc}")
+        return MaaFWApiReply.error(400, tr("project.invalidScript", reason=exc))
 
     rid = ""
     status = "unsupported"
@@ -913,7 +931,7 @@ async def query_mirror_cdk(script_id: str, cdk: str) -> MaaFWApiReply:
             except Exception as error:  # 查询失败不影响编辑页，也不泄露请求 URL。
                 status = "error"
                 _maafw_update_logger.warning(
-                    f"MFW CDK 状态查询失败: {type(error).__name__}"
+                    tr("update.cdkFailed", reason=type(error).__name__)
                 )
     # CDK 一个字符都不进日志
     _maafw_update_logger.info(

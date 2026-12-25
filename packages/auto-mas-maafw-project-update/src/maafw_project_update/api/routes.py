@@ -41,6 +41,7 @@ from pydantic import (
     Field,
 )
 
+from maafw_project_update._messages import tr
 from maafw_project_update.api import agent_env as maafw_agent_env_api
 from maafw_project_update.api import embedded as maafw_embedded_api
 from maafw_project_update.api import interface as maafw_interface_api
@@ -485,7 +486,7 @@ async def get_maafw_script_icon(
     except FileNotFoundError as exc:
         # 原因里可能带本机副本路径，只进日志；响应只给固定文案（列表每次渲染都会来取，记 debug）
         logger.debug(f"MFW 项目图标取不到: scriptId={scriptId}, 原因: {exc}")
-        raise HTTPException(status_code=404, detail="MFW 项目图标不存在") from exc
+        raise HTTPException(status_code=404, detail=tr("image.iconNotFound")) from exc
     return FileResponse(file_path, headers={"Cache-Control": "no-cache"})
 
 

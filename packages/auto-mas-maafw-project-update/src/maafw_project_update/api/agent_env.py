@@ -21,7 +21,7 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
 
@@ -37,6 +37,7 @@ from maafw_interface.interface.loader import (
 )
 from maafw_interface.log_redact import DETAIL_LOG_PREFIX, mask_home_path
 
+from maafw_project_update._messages import tr
 from maafw_project_update.api.common import (
     MaaFWApiReply,
     maafw_effective_root,
@@ -99,12 +100,23 @@ def _maafw_agent_env_prepare_data(
     )
 
 
+def _panel_text(line: Any) -> str:
+    """回包、进度和应用日志使用同一份脱敏文本，不保留凭据或下载参数。"""
+
+    return mask_home_path(redact_text(sanitize_log_message(str(line))))
+
+
 async def prepare_agent_env(
-    script_id: str | None, path: str, force: bool
+    script_id: str | None,
+    path: str,
+    force: bool,
+    *,
+    on_progress: Callable[[dict[str, Any]], None] | None = None,
 ) -> MaaFWApiReply:
     """按项目 interface 预备运行环境；项目输入指纹没变且环境还在时直接还回上次结果。
 
-    ``force`` 跳过这层缓存（用户手动重试）。
+    ``force`` 跳过这层缓存（用户手动重试）。``on_progress`` 在事件循环上收过程：逐行日志
+    （``stage`` 为 ``log``）与各阶段的百分比，字段见 ``contract.EditorPrepareProgress``。
     """
 
     # 指纹、缓存、路由、准备与导入检查都在 agent 环境插件（``env_lookup`` / ``runtime_route`` /
@@ -124,16 +136,25 @@ async def prepare_agent_env(
             # 详情行（健康检查的完整 traceback）只进后端日志，不进面板
             _maafw_env_logger.info(sanitize_log_message(str(line)))
             return
-        # 回包和应用日志使用同一份脱敏文本，不在进度消息中保留凭据或下载参数。
-        text = mask_home_path(redact_text(sanitize_log_message(str(line))))
+        text = _panel_text(line)
         _maafw_env_logger.info(text)
         logs.append(text)
+        if on_progress is not None:
+            on_progress(
+                {
+                    "stage": "log",
+                    "status": "running",
+                    "message": text,
+                    "percent": None,
+                    "log": text,
+                }
+            )
 
     root_path, error = await maafw_effective_root(script_id, path)
     if root_path is None:
         return MaaFWApiReply.error(400, error)
     if not root_path.is_dir():
-        return MaaFWApiReply.error(400, "MFW 项目路径不是有效目录，请检查项目目录")
+        return MaaFWApiReply.error(400, tr("env.invalidPath"))
 
     # 与运行、更新共用同一把项目锁：同一目录同时准备/运行会互相踩。
     reservation_key = await try_reserve_project_path(root_path)
@@ -157,19 +178,18 @@ async def prepare_agent_env(
             if busy_cached is not None:
                 prepared_at = str(busy_cached.get("preparedAt") or "")
                 append_log(
-                    "该 MFW 项目正在运行或准备环境；项目文件自上次准备以来没有变化，"
-                    "沿用已就绪的运行环境"
-                    + (f"（上次准备于 {prepared_at}）" if prepared_at else "")
+                    tr("env.busyCached")
+                    + (tr("env.lastPrepared", time=prepared_at) if prepared_at else "")
                 )
                 return MaaFWApiReply(
-                    message="MFW 运行环境已就绪",
+                    message=tr("env.ready"),
                     data=_maafw_agent_env_prepare_data(
                         root_path, busy_cached, logs, cached=True
                     ),
                 )
         return MaaFWApiReply.error(
             409,
-            "该 MFW 项目正在运行、更新或准备环境，请稍后重试",
+            tr("env.busy"),
             MaaFWAgentEnvPrepareData(path=str(root_path), logs=logs),
         )
 
@@ -196,11 +216,11 @@ async def prepare_agent_env(
             if cached_result is not None:
                 prepared_at = str(cached_result.get("preparedAt") or "")
                 append_log(
-                    "项目文件自上次准备以来没有变化，沿用已就绪的运行环境"
-                    + (f"（上次准备于 {prepared_at}）" if prepared_at else "")
+                    tr("env.cached")
+                    + (tr("env.lastPrepared", time=prepared_at) if prepared_at else "")
                 )
                 return MaaFWApiReply(
-                    message="MFW 运行环境已就绪",
+                    message=tr("env.ready"),
                     data=_maafw_agent_env_prepare_data(
                         root_path, cached_result, logs, cached=True
                     ),
@@ -211,7 +231,7 @@ async def prepare_agent_env(
         except MaaFWInterfaceLoadError as exc:
             return MaaFWApiReply.error(
                 400,
-                f"MFW interface 读取失败: {exc}",
+                tr("interface.readFailed", reason=exc),
                 MaaFWAgentEnvPrepareData(path=str(root_path), logs=logs),
             )
 
@@ -242,6 +262,16 @@ async def prepare_agent_env(
                     # HTTP 响应回放各阶段，下载循环内的百分比变化不反复写入日志。
                     stage = (data.get("stage"), data.get("status"))
                     message = str(data.get("message") or "")
+                    if on_progress is not None:
+                        on_progress(
+                            {
+                                "stage": str(data.get("stage") or ""),
+                                "status": str(data.get("status") or "running"),
+                                "message": _panel_text(message),
+                                "percent": data.get("percent"),
+                                "log": None,
+                            }
+                        )
                     if stage != last_stage and message:
                         last_stage = stage
                         append_log(message)
@@ -274,13 +304,13 @@ async def prepare_agent_env(
                 _maafw_env_logger.error(f"MFW 运行环境准备日志:\n{detail}")
             return MaaFWApiReply.error(
                 500,
-                f"MFW 运行环境准备失败: {exc}",
+                tr("env.prepareFailed", reason=exc),
                 MaaFWAgentEnvPrepareData(path=str(root_path), logs=logs),
             )
     finally:
         await release_project_path(reservation_key)
     return MaaFWApiReply(
-        message="MFW 运行环境已就绪",
+        message=tr("env.ready"),
         data=_maafw_agent_env_prepare_data(
             root_path,
             result,

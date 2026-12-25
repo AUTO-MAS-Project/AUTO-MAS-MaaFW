@@ -9,6 +9,11 @@
 - `maafw.project.v1` 保留宿主读取图标、列出来源、复制项目和重新导入四个入口。检测路径由通用 MaaFW 专项提供。
 - `maafw.project.v2` 与 `maafw.update.v2` 负责视图、预约、导入与更新。更新结果由所属专项写回。
 - `maafw.runtime.v2` 和 `maafw.run.v2` 负责环境检查、前置任务、正式计划和执行收尾。
+- `maafw.project.v2.status`、`maafw.project.v2.import`、`maafw.runtime.v2.prepare`、`maafw.update.v2.manual`、`maafw.update.v2.manual_job` 和 `maafw.update.v2.mirror_cdk` 供专项的编辑页使用，请求、返回与进度结构见 [contract.py](src/maafw_project_update/contract.py)。
 - `maafw.job.v2` 通过 `job_id` 查询进度、请求停止和关闭作业。`reservation_id` 标识占用的视图，作业关闭后仍须单独释放预约。进程未确认退出时保留占用。
 
 精确依赖见 [pyproject.toml](pyproject.toml)。服务清单由宿主生成器按 [插件声明](src/maafw_project_update/plugin.py) 生成。
+
+## 语言资源
+
+项目导入、同步、运行环境、更新结果与停用提示使用宿主插件词表，提供简体中文和英文。请求中的路径、项目名称、版本、第三方错误原文和诊断日志保持原样；市场卡片继续使用本文开头的独立多语言元数据。

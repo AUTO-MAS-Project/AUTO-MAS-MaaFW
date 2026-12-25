@@ -94,6 +94,14 @@ def requests():
     yield "maafw.project.v1.clone_embedded", {"script_id": "x", "source_script_id": "y"}
     yield "maafw.project.v1.reimport", {"script_id": "x", "source_path": "C:/project"}
     yield "maafw.project.v1.get_icon", {"script_id": "x"}
+    yield project.EDITOR_STATUS, {"script_id": "x"}
+    yield project.EDITOR_IMPORT, {"script_id": "x", "source_path": "C:/project"}
+    yield project.EDITOR_IMPORT, {"script_id": "x", "source_path": None}
+    yield project.EDITOR_PREPARE, {"script_id": "x", "force": True}
+    yield project.EDITOR_UPDATE, {"script_id": "x", "action": "check"}
+    yield project.EDITOR_UPDATE, {"script_id": "x", "action": "apply"}
+    yield project.EDITOR_UPDATE_JOB, {"script_id": "x"}
+    yield project.EDITOR_MIRROR_CDK, {"script_id": "x", "cdk": "cdk"}
     yield (
         s.RUNNER_PRETASK,
         s.pretask_request(

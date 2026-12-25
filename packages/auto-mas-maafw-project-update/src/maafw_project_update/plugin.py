@@ -14,8 +14,11 @@ from typing import TYPE_CHECKING, Any
 from auto_mas_core import Config, ExtensionPlugin, PluginState
 from auto_mas_core.host.utils import get_logger
 
+from maafw_project_update._messages import tr
+
 from .api.routes import api_router as _api_router
 from .host import owners, service_slot
+from .host.editor_services import EditorServices
 from .host.operations import Operations
 from .host.project_services import (
     TEARDOWN_WAIT_SECONDS,
@@ -30,7 +33,7 @@ if TYPE_CHECKING:
 _MaintenanceJob = Callable[[], Coroutine[Any, Any, None]]
 
 PACKAGE_NAME = "auto-mas-maafw-project-update"
-PACKAGE_VERSION = "0.5.1"
+PACKAGE_VERSION = "0.6.0"
 
 # 联调保护：设为 1 时插件不跑任何维护清理，也不注入「托管完整加载」信号（据此判断「不在了」的
 # 清理因此一律跳过）。
@@ -47,7 +50,7 @@ _OWNER_SETTLE_SECONDS = 10.0
 logger = get_logger("MFW 项目更新插件")
 
 
-class Plugin(Operations, ProjectServices, ExtensionPlugin):
+class Plugin(Operations, EditorServices, ProjectServices, ExtensionPlugin):
     requires = ()
     provides_services = {
         "maafw.project.v1.get_icon": "project_get_icon",
@@ -66,9 +69,15 @@ class Plugin(Operations, ProjectServices, ExtensionPlugin):
         "maafw.project.v2.confirm": "project_confirm_start",
         "maafw.project.v2.repair": "repair_project",
         "maafw.project.v2.finish": "project_finish_start",
+        "maafw.project.v2.status": "editor_status",
+        "maafw.project.v2.import": "editor_import_start",
         "maafw.update.v2.discover": "project_update_discover_start",
         "maafw.update.v2.apply": "project_update_update_start",
+        "maafw.update.v2.manual": "editor_update",
+        "maafw.update.v2.manual_job": "editor_update_job",
+        "maafw.update.v2.mirror_cdk": "editor_mirror_cdk",
         "maafw.runtime.v2.check": "runtime_check",
+        "maafw.runtime.v2.prepare": "editor_prepare_start",
         "maafw.run.v2.pretask": "run_pretask",
         "maafw.run.v2.plan": "run_plan",
         "maafw.run.v2.finish": "finish_run",
@@ -98,14 +107,9 @@ class Plugin(Operations, ProjectServices, ExtensionPlugin):
         jobs = running_update_jobs()
         reserved, updating = busy_project_counts()
         if jobs or updating:
-            reasons.append(
-                f"MFW 有 {max(len(jobs), updating)} 个项目正在更新，请等更新结束后再操作"
-            )
+            reasons.append(tr("blocker.updates", count=max(len(jobs), updating)))
         if reserved:
-            reasons.append(
-                f"MFW 有 {reserved} 个项目目录正被运行、导入或准备运行环境占用，"
-                "请等它们结束后再操作"
-            )
+            reasons.append(tr("blocker.directories", count=reserved))
         # 服务作业（打开、更新、确认环境、修复、复制或删除托管……）还在跑
         reasons.extend(self.service_blockers())
         reasons.extend(self.environment.service_blockers())

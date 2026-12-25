@@ -31,6 +31,8 @@ from maafw_interface.host.service_calls import (
     exception_result,
 )
 
+from maafw_project_update._messages import tr
+
 from .. import contract
 from ._logging import get_logger
 
@@ -549,9 +551,11 @@ class AgentEnvServices:
         self, job: ServiceJob, request: Any, scope: Any
     ) -> dict[str, Any]:
         # 导入检查（_warn_agent_imports）在工作线程里跑，它在函数体里导入的模块先在这里导入好。
+        import maafw_interface.interface.agent_command  # noqa: F401
         import maafw_project_update.environment.core.agent_env.import_check  # noqa: F401
         import maafw_project_update.environment.core.runtime_pool  # noqa: F401
-        import maafw_interface.interface.agent_command  # noqa: F401
+        from maafw_interface.interface import load_interface_model_cached
+        from maafw_interface.interface.loader import MaaFWInterfaceLoadError
         from maafw_project_update.environment.core.agent_env.project_env import (
             prepare_project_environment,
         )
@@ -561,8 +565,6 @@ class AgentEnvServices:
         from maafw_project_update.environment.core.runtime_pool.installer import (
             install_process_factory_scope,
         )
-        from maafw_interface.interface import load_interface_model_cached
-        from maafw_interface.interface.loader import MaaFWInterfaceLoadError
 
         from .env_cache import store_prepared_environment
         from .runtime_route import resolve_runtime_pool_route
@@ -678,6 +680,7 @@ class AgentEnvServices:
     ) -> dict[str, Any]:
         import maafw_project_update.environment.core.agent_env  # noqa: F401  check_staging_agent_imports 在函数体里导入它
         import maafw_project_update.environment.core.runtime_pool  # noqa: F401
+        from maafw_interface.interface import load_interface_model_cached
         from maafw_project_update.environment.core.agent_env.project_env import (
             prepare_project_environment,
             project_environment_fingerprint,
@@ -688,7 +691,6 @@ class AgentEnvServices:
         from maafw_project_update.environment.core.runtime_pool.installer import (
             install_process_factory_scope,
         )
-        from maafw_interface.interface import load_interface_model_cached
 
         from .env_cache import load_prepared_environment
         from .env_trial import (
@@ -860,12 +862,14 @@ class AgentEnvServices:
         reasons: list[str] = []
         preparing = len(self._handles.active(("borrow", "prepare", "trial")))
         if preparing:
-            reasons.append(BLOCKER_PREPARING.format(count=preparing))
+            reasons.append(
+                tr("blocker.preparing", count=preparing, fallback=BLOCKER_PREPARING)
+            )
         if self._handles.active(("reconcile",)):
-            reasons.append(BLOCKER_RECONCILING)
+            reasons.append(tr("blocker.reconciling", fallback=BLOCKER_RECONCILING))
         leases = self._outstanding_leases()
         if leases:
-            reasons.append(BLOCKER_LEASES.format(count=leases))
+            reasons.append(tr("blocker.leases", count=leases, fallback=BLOCKER_LEASES))
         return reasons
 
     async def shutdown_services(self, *, teardown: bool) -> None:
@@ -908,11 +912,11 @@ def _warn_agent_imports(
     """
 
     try:
+        from maafw_interface.interface.agent_command import MaaFWAgentCommandPlan
         from maafw_project_update.environment.core.agent_env.import_check import (
             check_agent_plan_imports,
             log_agent_import_reports,
         )
-        from maafw_interface.interface.agent_command import MaaFWAgentCommandPlan
 
         agents = result.get("agents") or {}
         plans = [

@@ -32,6 +32,7 @@ from typing import Any
 from auto_mas_core.host.utils import get_logger
 from maafw_interface.log_redact import mask_home_path
 
+from maafw_project_update._messages import render, tr
 from maafw_project_update.core.project_update.state import redact_text
 from maafw_project_update.host import owners
 from maafw_project_update.host.embedded_project import (
@@ -74,7 +75,7 @@ class MaaFWApiReply:
             fields["code"] = self.code
             fields["status"] = "error"
         if self.message is not None:
-            fields["message"] = self.message
+            fields["message"] = render(self.message)
         if self.data is not None:
             fields["data"] = self.data
         if self.job_id is not None:
@@ -119,7 +120,7 @@ async def maafw_effective_root(
         try:
             script_config = maafw_managed(script_id)
         except (KeyError, ValueError, TypeError) as exc:
-            return None, f"MFW 脚本无效: {exc}"
+            return None, tr("project.invalidScript", reason=exc)
         # 副本还没建（老脚本）或来源换了目录：先导入，报告写回配置。
         # 导入期间持有项目预约：正在更新 / 准备 / 运行的脚本不能被整棵换树。
         root_key = await try_reserve_project_path(embedded_project_dir(script_id))
@@ -127,7 +128,7 @@ async def maafw_effective_root(
             copy_dir = resolve_maafw_project_root(script_id, script_config)
             if copy_dir.is_dir():
                 return copy_dir.resolve(), ""
-            return None, "该 MFW 托管正在运行或更新，稍后再试"
+            return None, tr("project.busy")
         try:
             rebuilt = await asyncio.to_thread(
                 ensure_embedded_copy,
@@ -153,7 +154,7 @@ async def maafw_effective_root(
                     )
                 )
             )
-            return None, f"MFW 项目导入失败：{exc}"
+            return None, tr("project.importFailed", reason=exc)
         finally:
             await release_project_path(root_key)
         if rebuilt is not None:
@@ -169,5 +170,5 @@ async def maafw_effective_root(
         return resolve_maafw_project_root(script_id, script_config).resolve(), ""
     value = str(fallback_path or "").strip()
     if not value:
-        return None, "请先设置 MFW 项目路径"
+        return None, tr("project.setPath")
     return Path(value).resolve(), ""
