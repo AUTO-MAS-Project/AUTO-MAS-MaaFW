@@ -24,11 +24,15 @@ jobs:
         with:
           python-version: "3.12"
       - name: 安装构建工具
-        run: python -m pip install build==1.6.1 twine==7.0.0
+        run: python -m pip install build==1.6.1 twine==7.0.0 packaging==26.4
       - name: 构建 wheel 和源码包
         run: python scripts/build_all.py
       - name: 校验包元数据
-        run: python -m twine check --strict dist/*
+        run: |
+          python -m twine check --strict dist/*
+          for project in packages/auto-mas-maafw-interface packages/auto-mas-maafw-project-update; do
+            python .github/scripts/check_licenses.py "$project" dist
+          done
       - name: wheel 里不带测试
         # 公共库的 sdist 按惯例带着它们已提交的测试，只查 wheel
         run: |
