@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "auto-mas-maafw-project-update"
-version = "1.0.1"
+version = "1.0.2"
 description = "MaaFW 基础服务，管理项目、更新、运行环境和任务执行"
 readme = "README.md"
 requires-python = ">=3.12,<3.13"
@@ -13,8 +13,8 @@ license-files = ["LICENSE"]
 authors = [{ name = "AUTO-MAS Team" }]
 keywords = ["auto-mas-plugin", "auto-mas-id:maafw_project_update"]
 dependencies = [
-    "auto-mas-core==5.10.0b2",
-    "auto-mas-maafw-interface==0.5.2",
+    "auto-mas-core==5.10.0b3",
+    "auto-mas-maafw-interface==0.5.3",
 ]
 
 [project.urls]
