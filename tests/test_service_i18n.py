@@ -25,17 +25,18 @@ def _messages(locale):
     )
 
 
-def test_catalogs_match_calls_and_placeholders():
+@pytest.mark.parametrize("locale", ["en", "ja"])
+def test_catalogs_match_calls_and_placeholders(locale):
     prefix = "plugins.maafw_project_update."
-    zh, en = _messages("zh_CN"), _messages("en")
-    assert en and set(zh) == set(en)
+    zh, translated = _messages("zh_CN"), _messages(locale)
+    assert translated and set(zh) == set(translated)
     for key, source in zh.items():
-        assert key.startswith(prefix) and source.strip() and en[key].strip()
+        assert key.startswith(prefix) and source.strip() and translated[key].strip()
 
         def fields(template):
             return {field for _, field, _, _ in Formatter().parse(template) if field}
 
-        assert fields(source) == fields(en[key]), key
+        assert fields(source) == fields(translated[key]), key
     referenced = {
         prefix + node.args[0].value
         for path in files("maafw_project_update").rglob("*.py")
@@ -47,13 +48,13 @@ def test_catalogs_match_calls_and_placeholders():
         and isinstance(node.args[0], ast.Constant)
         and isinstance(node.args[0].value, str)
     }
-    assert referenced == set(en)
+    assert referenced == set(translated)
 
 
 @pytest.fixture
 def language(monkeypatch):
     active = ["zh_CN"]
-    catalogs = {locale: _messages(locale) for locale in ("zh_CN", "en")}
+    catalogs = {locale: _messages(locale) for locale in ("zh_CN", "en", "ja")}
 
     def lookup(name, key):
         assert name == "maafw_project_update"
@@ -93,7 +94,14 @@ async def test_project_api_and_stop_reason_follow_request_locale(language):
     assert render("source: {arbitrary}") == "source: {arbitrary}"
 
 
-def test_polled_job_uses_current_language(language):
+@pytest.mark.parametrize(
+    ("locale", "expected"),
+    [
+        ("en", "MFW project update failed: bad {value}"),
+        ("ja", "MFW プロジェクトの更新に失敗しました：bad {value}"),
+    ],
+)
+def test_polled_job_uses_current_language(language, locale, expected):
     from datetime import datetime, timezone
 
     now = datetime.now(timezone.utc)
@@ -102,10 +110,10 @@ def test_polled_job_uses_current_language(language):
     job.result = MaaFWApiReply.error(
         500, tr("update.failed", reason=ValueError("bad {value}"))
     )
-    language[0] = "en"
+    language[0] = locale
     result = update_job._job_data(job).result
     assert result.code == 500
-    assert result.message == "MFW project update failed: bad {value}"
+    assert result.message == expected
 
 
 def test_shared_version_success_through_update_response_and_job(language):
