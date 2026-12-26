@@ -66,6 +66,7 @@
   "plugins.maafw_project_update.job.changedWhileWaiting": "等待更新期间托管已变更",
   "plugins.maafw_project_update.job.cleanupFailed": "停止手动更新时，文件事务收尾失败",
   "plugins.maafw_project_update.job.invalid": "MFW 托管无效",
+  "plugins.maafw_project_update.job.notCurrent": "未找到对应的手动更新，请刷新页面后重试。",
   "plugins.maafw_project_update.job.previousActive": "原托管的更新尚未结束",
   "plugins.maafw_project_update.job.unavailable": "当前无法启动更新作业，请稍后重试",
   "plugins.maafw_project_update.project.busy": "该 MFW 托管正在运行或更新，稍后再试",

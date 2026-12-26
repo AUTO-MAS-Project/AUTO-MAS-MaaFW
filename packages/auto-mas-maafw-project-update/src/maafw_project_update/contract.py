@@ -23,6 +23,7 @@ EDITOR_IMPORT = "maafw.project.v2.import"
 EDITOR_PREPARE = "maafw.runtime.v2.prepare"
 EDITOR_UPDATE = "maafw.update.v2.manual"
 EDITOR_UPDATE_JOB = "maafw.update.v2.manual_job"
+EDITOR_UPDATE_STOP = "maafw.update.v2.manual_stop"
 EDITOR_MIRROR_CDK = "maafw.update.v2.mirror_cdk"
 
 CODE_INVALID_REQUEST = "invalid_request"
@@ -177,6 +178,11 @@ class EditorUpdateRequest(_Request):
     action: Literal["check", "apply"]
 
 
+class EditorUpdateStopRequest(_Request):
+    script_id: str = Field(min_length=1)
+    job_id: str = Field(min_length=1)
+
+
 class EditorMirrorCdkRequest(_Request):
     """``maafw.update.v2.mirror_cdk``：``cdk`` 是输入框当前值，机密：不进 repr，不进日志。"""
 
@@ -227,6 +233,14 @@ class EditorReply(TypedDict):
     ok: Literal[True]
     message: str
     data: dict[str, Any]
+
+
+class EditorUpdateStopReply(TypedDict):
+    """停止请求已登记，或者该次更新已结束；最终结果仍由 manual_job 返回。"""
+
+    ok: Literal[True]
+    job_id: str
+    state: Literal["stop_requested", "finished"]
 
 
 class EditorUpdateReply(TypedDict):
@@ -282,6 +296,7 @@ REQUEST_MODELS: dict[str, type[_Request]] = {
     EDITOR_PREPARE: EditorPrepareRequest,
     EDITOR_UPDATE: EditorUpdateRequest,
     EDITOR_UPDATE_JOB: ScriptRequest,
+    EDITOR_UPDATE_STOP: EditorUpdateStopRequest,
     EDITOR_MIRROR_CDK: EditorMirrorCdkRequest,
 }
 for (_prefix, _family), _model in HANDLE_FAMILIES.items():
@@ -312,6 +327,7 @@ SERVICE_NAMES: tuple[str, ...] = (
     "maafw.update.v2.apply",
     EDITOR_UPDATE,
     EDITOR_UPDATE_JOB,
+    EDITOR_UPDATE_STOP,
     EDITOR_MIRROR_CDK,
     "maafw.runtime.v2.check",
     EDITOR_PREPARE,
@@ -414,6 +430,7 @@ __all__ = [
     "EDITOR_STATUS",
     "EDITOR_UPDATE",
     "EDITOR_UPDATE_JOB",
+    "EDITOR_UPDATE_STOP",
     "HANDLE_FAMILIES",
     "INVALID_REQUEST_PREFIX",
     "NO_STOP_FAMILIES",
@@ -426,6 +443,7 @@ __all__ = [
     "EditorPrepareProgress",
     "EditorReply",
     "EditorUpdateReply",
+    "EditorUpdateStopReply",
     "ManagedRecordPayload",
     "error_entries",
     "invalid_request",
