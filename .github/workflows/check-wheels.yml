@@ -51,6 +51,7 @@ jobs:
     outputs:
       sha: ${{ steps.host.outputs.sha }}
       sdk: ${{ steps.host.outputs.sdk }}
+      spec: ${{ steps.host.outputs.spec }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -169,6 +170,7 @@ jobs:
     env:
       HOST_SHA: ${{ needs.resolve.outputs.sha }}
       TARGET_SDK: ${{ needs.resolve.outputs.sdk }}
+      SDK_SPEC: ${{ needs.resolve.outputs.spec }}
     if: inputs.enforcement == 'enforce-strict'
     runs-on: ubuntu-latest
     outputs:
@@ -186,6 +188,10 @@ jobs:
           github-token: ${{ github.token }}
           merge-multiple: false
           path: reports
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install packaging==26.4
       - name: 只交付本批次逐文件验证过的 wheel
         shell: bash
         env:
@@ -193,6 +199,9 @@ jobs:
         run: |
           python -I - <<'PY'
           import hashlib, json, os, re, shutil
+          from packaging.requirements import Requirement
+          from packaging.specifiers import SpecifierSet
+          from packaging.utils import canonicalize_name
           from email.parser import BytesParser
           from pathlib import Path
           from zipfile import ZipFile
@@ -242,12 +251,19 @@ jobs:
                   (metadata,) = [p for p in archive.namelist() if p.endswith(".dist-info/METADATA")]
                   fields = BytesParser().parsebytes(archive.read(metadata), headersonly=True)
               name = re.sub(r"[-_.]+", "-", fields["Name"]).lower()
-              requirements = [r for r in fields.get_all("Requires-Dist", [])
-                              if re.match(r"(?i)^auto[-_.]+mas[-_.]+core\b", r)]
-              if requirements or name not in {"auto-mas-maafw-interface"}:
-                  if len(requirements) != 1 or not re.fullmatch(
-                          rf"(?i)auto[-_.]+mas[-_.]+core\s*==\s*{re.escape(sdk)}", requirements[0]):
-                      raise SystemExit(f"{wheel.name} 未精确锁定 auto-mas-core=={sdk}")
+              requirements = [r for r in map(Requirement, fields.get_all("Requires-Dist", []))
+                              if canonicalize_name(r.name) == "auto-mas-core"]
+              if name in libraries:
+                  if requirements:
+                      raise SystemExit("公共库不应依赖 auto-mas-core")
+              else:
+                  if len(requirements) != 1:
+                      raise SystemExit(f"{wheel.name} 应有唯一 SDK 依赖")
+                  req = requirements[0]
+                  if (req.marker or req.url or req.extras
+                          or req.specifier != SpecifierSet(os.environ["SDK_SPEC"])
+                          or not req.specifier.contains(sdk, prereleases=True)):
+                      raise SystemExit(f"{wheel.name} 与解析的 SDK 约束或宿主 {sdk} 不符")
               dest = Path("verified") / wheel.relative_to(root)
               dest.parent.mkdir(parents=True, exist_ok=True)
               shutil.copyfile(wheel, dest)

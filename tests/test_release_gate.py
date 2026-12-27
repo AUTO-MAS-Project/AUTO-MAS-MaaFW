@@ -51,14 +51,14 @@ def test_sdk_host_uses_wheel_and_unique_official_tag(tmp_path, monkeypatch):
     )
     _wheel(tmp_path, LIBRARY, core="")
     dist = tmp_path / "dist"
-    assert batch_sdk(dist, project) == SDK
+    assert str(batch_sdk(dist, project)) == f"=={SDK}"
     _wheel(tmp_path, PLUGIN)
     version = batch_sdk(dist, project)
     refs = f"{'b' * 40} refs/tags/sdk/v{SDK}.dev6"
     with pytest.raises(ValueError, match="唯一"):
         resolve_host(version, refs)
     refs += f"\n{HOST} refs/tags/sdk/v{SDK}"
-    assert resolve_host(version, refs) == HOST
+    assert resolve_host(version, refs) == (SDK, HOST)
     with pytest.raises(ValueError, match="唯一"):
         resolve_host(version, refs + f"\n{'c' * 40} refs/tags/sdk/v{SDK}")
     project.write_text(
@@ -66,6 +66,30 @@ def test_sdk_host_uses_wheel_and_unique_official_tag(tmp_path, monkeypatch):
     )
     with pytest.raises(ValueError, match="不一致"):
         batch_sdk(dist, project)
+
+
+def test_bounded_range_selects_latest_compatible_host(tmp_path, monkeypatch):
+    monkeypatch.syspath_prepend(str(ROOT / "scripts"))
+    from sdk_host import PLUGIN, batch_sdk, resolve_host, sdk_constraint
+
+    spec = f">={SDK},<5.11"
+    project = tmp_path / "pyproject.toml"
+    project.write_text(
+        f'[project]\ndependencies = ["auto-mas-core{spec}"]', encoding="utf8"
+    )
+    wheel = _wheel(tmp_path, PLUGIN, core=spec)
+    constraint = batch_sdk(tmp_path / "dist", project)
+    refs = (
+        f"{HOST} refs/tags/sdk/v{SDK}\n"
+        f"{'b' * 40} refs/tags/sdk/v5.10.0b10\n"
+        f"{'c' * 40} refs/tags/sdk/v5.11.0b1"
+    )
+    assert resolve_host(constraint, refs) == ("5.10.0b10", "b" * 40)
+    with pytest.raises(ValueError):
+        sdk_constraint([f"auto-mas-core>={SDK}"])
+    _reports(tmp_path, [wheel])
+    assert _run(tmp_path, EVIDENCE, SDK_SPEC=str(constraint)).returncode == 0
+    assert _run(tmp_path, EVIDENCE, SDK_SPEC=">=5.9,<5.11").returncode != 0
 
 
 def _reports(
@@ -113,6 +137,7 @@ def _run(cwd, snippet, count=1, **env):
             "PYTHONUTF8": "1",
             "HOST_SHA": HOST,
             "TARGET_SDK": SDK,
+            "SDK_SPEC": f"=={SDK}",
             "EXPECTED": str(count),
             "ATTEMPT": "1",
             "BATCH": "101",
