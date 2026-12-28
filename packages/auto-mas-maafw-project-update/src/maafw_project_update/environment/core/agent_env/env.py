@@ -577,7 +577,7 @@ def _stale_maafw_dist_infos(python_exe: str | Path) -> list[Path]:
 
 
 def _is_embedded_copy(project_path: Path) -> bool:
-    """项目目录是不是 AUTO-MAS 自己的内嵌副本（``data/mfw/<托管 id>``）。"""
+    """项目目录是不是 AUTO-MAS 自己的内嵌副本（``cache/mfw/<托管 id>``）。"""
 
     try:
         project_path.resolve().relative_to(

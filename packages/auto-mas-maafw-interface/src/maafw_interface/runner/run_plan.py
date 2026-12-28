@@ -1678,7 +1678,7 @@ def _build_pi_env(
     """注入给 agent 与 pretask 子进程的 ``PI_*`` 环境变量（runner 与宿主跑 pretask 共用这一份）。
 
     ``PI_USER_DATA_DIR``（PI v2.11.0）取项目根 ``project_root``，即计划的 ``path``——内嵌运行
-    时就是视图 ``data/mfw/<托管 uuid 前 12 位>/``。协议的语义是「通用 UI 与子进程共同读写
+    时就是视图 ``cache/mfw/<托管 uuid 前 12 位>/``。协议的语义是「通用 UI 与子进程共同读写
     config / debug 的目录，便携布局下就是工作目录」，在 MAS 里与它重合的只有这个目录：
     agent 与 pretask 子进程的 cwd 都是它（``planner`` 的 ``cwd=base_dir``、``pretask_run`` 的
     ``cwd=request.project_path``，任务类传的是计划的 ``path``），runner 的 ``Toolkit.init_option`` 也以它为用户路径，

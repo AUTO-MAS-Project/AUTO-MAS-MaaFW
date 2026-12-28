@@ -22,7 +22,7 @@
 循环上算好「应保留的项目路径集合」与「本次被替换下来的 maafw 版本」交进来，这里不读脚本配置、
 不碰项目副本。
 
-运行池（``config/maafw_runtime_pool/runtimes/<id>``）按「requirement 集合 + 宿主
+运行池（``cache/maafw_runtime_pool/runtimes/<id>``）按「requirement 集合 + 宿主
 解释器身份」建 runtime，此前的回收只按 ``lastUsedAt`` 宽限 + 保留最新一个，且每个
 进程只在第一次准备环境时跑一次——实测从没真正清掉过东西：项目升级换了 maafw
 版本、宿主换了随包 Python、以及 runner venv 曾把项目 requirements.txt 折进身份而
@@ -59,7 +59,12 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from maafw_project_update.environment.core.agent_env.planner import collect_orphan_agent_venvs
+from maafw_interface.native.requirement import (
+    project_exact_maafw_version,
+)
+from maafw_project_update.environment.core.agent_env.planner import (
+    collect_orphan_agent_venvs,
+)
 from maafw_project_update.environment.core.agent_env.runtime_lease import (
     describe_runner_runtime_selection,
 )
@@ -72,9 +77,6 @@ from maafw_project_update.environment.core.runtime_pool import MaaFWRuntimePoolS
 from maafw_project_update.environment.core.runtime_pool.binding import (
     prune_selections,
     retained_versions,
-)
-from maafw_interface.native.requirement import (
-    project_exact_maafw_version,
 )
 
 from ._logging import get_logger
@@ -92,13 +94,17 @@ MAAFW_AGENT_VENV_GRACE_SECONDS = 60 * 60
 def runtime_pool_root() -> Path:
     """池根，与 ``MaaFWRuntimePoolService`` 的默认值一致。"""
 
-    return Path.cwd() / "config" / "maafw_runtime_pool"
+    from auto_mas_core.host.core import Config
+
+    return Config.cache_path / "maafw_runtime_pool"
 
 
 def agent_venvs_root() -> Path:
-    """agent 隔离 venv 的根（``config/maafw_agent_venvs``）。"""
+    """agent 隔离 venv 的根（``cache/maafw_agent_venvs``）。"""
 
-    return Path.cwd() / "config" / "maafw_agent_venvs"
+    from auto_mas_core.host.core import Config
+
+    return Config.cache_path / "maafw_agent_venvs"
 
 
 def reconcile_agent_venvs(live_paths: list[str]) -> None:

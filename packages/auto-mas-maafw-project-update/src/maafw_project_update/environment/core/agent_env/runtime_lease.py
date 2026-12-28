@@ -1,6 +1,6 @@
 """借还 worker 的运行环境：运行池里唯一的 base venv + 该项目版本的 binding（+ 需要时的 native）。
 
-运行池（``config/maafw_runtime_pool``）归 agent 环境这一块管。运行（``runner/environment.py``）
+运行池（``cache/maafw_runtime_pool``）归 agent 环境这一块管。运行（``runner/environment.py``）
 起 worker 前只经这里两个函数拿环境、还环境：:func:`borrow_runtime_environment` 返回普通数据
 （解释器路径、base venv、binding 版本与目录、要交给 worker 的环境变量、租约标识），
 :func:`return_runtime_environment` 按这些标识还租约、放掉 binding 的进程内引用。worker 的
@@ -25,6 +25,7 @@ from typing import Any, Callable
 from maafw_interface.interface.agent_command import MaaFWAgentCommandPlan
 from maafw_interface.interface.models import MaaFWAgent
 from maafw_interface.native.architecture import supported_architecture_target
+from maafw_interface.native.layout import cache_root
 from maafw_interface.native.project_runtime import project_maafw_runtime_path
 from maafw_interface.native.requirement import (
     bundled_project_maafw_requirement,
@@ -180,7 +181,7 @@ def borrow_runtime_environment(
     ``agents`` 是 interface 声明的 agent（运行计划的 ``declaredAgents``）：借之前先按它们算出
     agent 命令计划（``planner.build_maafw_agent_command_plans``，只读依赖清单、引用记录与 venv
     目录，不占池、不建环境），放进返回值的 ``agent_plans``。``agent_env_root`` 是隔离 venv 的根
-    （缺省 ``config/maafw_agent_venvs``），与 ``managed_env_root``（老的运行池根参数）无关。
+    （缺省 ``cache/maafw_agent_venvs``），与 ``managed_env_root``（老的运行池根参数）无关。
     隔离 venv 的最终目录仍由 worker 准备 agent 环境时按确切的 maafw 版本定一次、改写计划
     （``env.prepare_agent_envs``），这里只算建计划时那一份。
     """
@@ -252,9 +253,7 @@ def _borrow_pool_environment(
     route = _load_project_runtime_route(project)
     managed_project = bool(route.get("managed"))
     root = Path(
-        runtime_pool_root
-        or managed_env_root
-        or (Path.cwd() / "config" / "maafw_runtime_pool")
+        runtime_pool_root or managed_env_root or (cache_root() / "maafw_runtime_pool")
     ).resolve()
     pool = runtime_pool or MaaFWRuntimePool(root)
     expected_pool_id = (

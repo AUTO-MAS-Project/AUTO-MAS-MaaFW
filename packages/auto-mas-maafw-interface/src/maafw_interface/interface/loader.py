@@ -29,6 +29,8 @@ from typing import Any
 
 import json5
 
+from maafw_interface.native.layout import cache_root
+
 from ..path_key import resolved_path_str, strip_extended_prefix
 from .models import (
     MAAFW_INPUT_TYPES,
@@ -1534,7 +1536,7 @@ def load_interface_model_cached(
 
 
 def _disk_cache_dir() -> Path:
-    return Path.cwd() / "data/cache/maafw_interface_loader"
+    return cache_root() / "maafw_interface_loader"
 
 
 def _disk_cache_path(root_path: Path) -> Path:

@@ -499,7 +499,7 @@ def _archive_gap(
 
 
 def _cached_packages(cache_root: Path, version: str) -> list[Path]:
-    """更新包下载缓存里目标版本是 ``version`` 的完整包（``data/maafw_update_cache``）。"""
+    """更新包下载缓存里目标版本是 ``version`` 的完整包（``cache/maafw_update_cache``）。"""
 
     found: list[Path] = []
     if not cache_root.is_dir():

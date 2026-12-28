@@ -140,9 +140,11 @@ def group_overlay(overlay: dict) -> dict[str, dict]:
 
 
 def mas_backup_root(script_id: str, user_id: str) -> Path:
-    """MAS 池归档根：``data/{script_id}/MaaFWBackups/mas/{user_id}``（恒按账号）。"""
+    """MAS 池归档根：``backup/{script_id}/MaaFWBackups/mas/{user_id}``（恒按账号）。"""
 
-    return Path.cwd() / "data" / script_id / "MaaFWBackups" / "mas" / user_id
+    from auto_mas_core.host.core import Config
+
+    return Config.backup_path / script_id / "MaaFWBackups" / "mas" / user_id
 
 
 def archive_mas_backup(
@@ -210,20 +212,25 @@ _CONFIG_PREFIX = "config/"
 
 
 def native_backup_root(script_id: str, project_path: str | Path) -> Path:
-    """MaaFW 项目配置的**托管级**归档根：``data/{script_id}/MaaFWBackups/native/{key}``。
+    """MaaFW 项目配置的**托管级**归档根：``backup/{script_id}/MaaFWBackups/native/{key}``。
 
     MaaFW 是通用性专项（接入任意 MaaFW 项目，项目由单个托管持有）：
     归档生命周期随托管。``key`` 取视图路径指纹，而视图路径由托管 ID 推出、永不变，
     所以换版本、重新导入另一个项目后仍是同一个桶——这正是 interface.json 不进这个池的原因。
     """
 
+    from auto_mas_core.host.core import Config
+
+    # 原生备份按绝对路径分桶。内嵌视图移入缓存后仍沿用原键，避免已有快照消失。
+    key_path = Path(project_path)
+    if key_path.parent == Config.cache_path / "mfw":
+        key_path = Config.data_path / "mfw" / key_path.name
     return (
-        Path.cwd()
-        / "data"
+        Config.backup_path
         / script_id
         / "MaaFWBackups"
         / "native"
-        / _utils_config_archive().config_root_key(project_path)
+        / _utils_config_archive().config_root_key(key_path)
     )
 
 

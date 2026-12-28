@@ -14,6 +14,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from maafw_interface.native.layout import cache_root
+
 from maafw_project_update.core.path_key import resolved_path_str, strip_extended_prefix
 
 try:  # Windows uses byte-range locks; POSIX uses the equivalent lockf API.
@@ -29,8 +31,8 @@ except ImportError:  # pragma: no cover - exercised on Windows CI only
 from urllib.parse import urlsplit
 
 DEFAULT_OPERATION_ROOT = Path.cwd() / "data" / "maafw_update_operations"
-DEFAULT_CACHE_ROOT = Path.cwd() / "data" / "maafw_update_cache"
-DEFAULT_PROJECT_LOCK_ROOT = Path.cwd() / "data" / "maafw_project_locks"
+DEFAULT_CACHE_ROOT = cache_root() / "maafw_update_cache"
+DEFAULT_PROJECT_LOCK_ROOT = Path.cwd() / "state" / "maafw_project_locks"
 LOCK_STALE_SECONDS = 30 * 60
 # How many times a waiter recreates a lock directory that was removed under it.
 MISSING_LOCK_DIR_RETRIES = 20

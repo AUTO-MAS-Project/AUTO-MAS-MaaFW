@@ -187,7 +187,7 @@ class MaaFWMaintenanceService:
         )
 
     async def clean_env_cache(self) -> None:
-        """运行环境确认缓存（``config/maafw_env_cache``）只留仍在的托管的项目目录。
+        """运行环境确认缓存（``cache/maafw_env_cache``）只留仍在的托管的项目目录。
 
         与运行池对账同一个权威集合（``live_projects.keep_project_paths``）。有视图记着没答上来的属主时
         整轮不删：那个属主名下、项目在来源目录的托管这里看不见。
@@ -419,7 +419,7 @@ class MaaFWMaintenanceService:
     async def clean_update_cache(self) -> None:
         """回收 7 天没人碰过的 MFW 项目更新包缓存。
 
-        下载好的包留在 ``data/maafw_update_cache`` 里给同一项目的其它副本命中，
+        下载好的包留在 ``cache/maafw_update_cache`` 里给同一项目的其它副本命中，
         一份 200 MB 的全量包只下一次；但此前从不回收，每个下过的版本都永久留着。
         正在下载 / 落地的条目持有文件锁，会被跳过。
         """

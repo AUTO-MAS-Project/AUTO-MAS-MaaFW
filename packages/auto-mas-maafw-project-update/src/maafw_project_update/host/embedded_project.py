@@ -19,8 +19,8 @@
 """MFW 内嵌项目：不可变载荷 + 每脚本视图。
 
 MFW 脚本一律在视图上跑，没有开关：用户选一次项目目录，AUTO-MAS 按 interface 白名单
-投影成一份**载荷**（``data/mfw/.payloads/<谱系>/<版本>-<hash>``，全局一份、登记后不再改），
-再给脚本物化一棵**视图** ``data/mfw/<托管 uuid 前 12 位>/``：载荷里 ≥ 64 KB 的文件在视图里
+投影成一份**载荷**（``cache/mfw/.payloads/<谱系>/<版本>-<hash>``，全局一份、登记后不再改），
+再给脚本物化一棵**视图** ``cache/mfw/<托管 uuid 前 12 位>/``：载荷里 ≥ 64 KB 的文件在视图里
 是指向载荷 / 共用库的硬链接，小文件拷贝，运行期产物（``debug/``、``config/`` 里 agent 写的、
 ``.pycache`` …）是视图私有的。视图路径由托管 ID 推出，不进配置，用户不可手改；
 ``Info.Path`` 只是来源目录——导入完成后它对运行没有任何作用，用户删掉也无妨。
@@ -28,7 +28,7 @@ MFW 脚本一律在视图上跑，没有开关：用户选一次项目目录，A
 视图根上的 ``.auto_mas_view.json`` 记它挂在哪个载荷上（谱系、载荷 id、版本、物化时刻），
 是物化事实的唯一来源。换版本 = :func:`switch_view`：在 staging 里按新载荷重建链接森林、
 把私有文件带过去、标记先写进 staging，再两次目录 rename 原子换入；journal 在
-``data/mfw/.switch/`` 里，进程被杀后 :func:`recover_switches` 按盘上状态收尾。
+``cache/mfw/.switch/`` 里，进程被杀后 :func:`recover_switches` 按盘上状态收尾。
 
 **写穿防线**：往 staging 写任何文件都走 ``payloads.place_fresh``（先删目标、再链接，链接失败才
 以独占方式新建复制）——staging 里多数文件是载荷的硬链接，往已存在的目标里写就等于改载荷。
@@ -39,7 +39,7 @@ MFW 脚本一律在视图上跑，没有开关：用户选一次项目目录，A
 唯一的开关是「跟随来源目录（开发者模式）」（``Embedded.FollowSource``）：仍在视图上跑，只是
 脚本的组换成它自己的私有渠道，运行前来源目录变了就重新导入（见「跟随来源目录」一节）。
 
-副本放在 ``data/mfw/<…>`` 而不是 ``data/<uuid>/``：后者会被配置备份整目录快照。删脚本时
+副本放在 ``cache/mfw/<…>`` 而不是 ``data/<uuid>/``：后者会被配置备份整目录快照。删脚本时
 ``remove_script`` 连带删视图（载荷与共用库只少一个链接）。
 
 这里全是同步的文件操作，API 与管理器用 ``asyncio.to_thread`` 调。
@@ -183,7 +183,7 @@ def is_embedded_copy_dir_name(name: str) -> bool:
 
 
 def embedded_project_dir(script_id: str, base: Path | None = None) -> Path:
-    """视图目录：``data/mfw/<托管 uuid 前 12 位>``，由托管 ID 推出、不进配置。"""
+    """视图目录：``cache/mfw/<托管 uuid 前 12 位>``，由托管 ID 推出、不进配置。"""
 
     return embedded_projects_root(base) / embedded_copy_dir_name(script_id)
 
@@ -3110,7 +3110,11 @@ def _recorded_update_manifest(view: Path, base: Path | None) -> dict[str, str] |
     root = _update_operation_root(base)
     if not root.is_dir():
         return None
-    target = os.path.normcase(str(view.resolve()))
+    # 启动迁移会移动内嵌视图，旧更新记录仍以原绝对路径标识同一个托管。
+    targets = {os.path.normcase(str(view.resolve()))}
+    if view.parent == embedded_projects_root(base):
+        previous = root.parent / "mfw" / view.name
+        targets.add(os.path.normcase(str(previous.resolve())))
     best: tuple[float, Path] | None = None
     for state_file in root.glob("*/state.json"):
         try:
@@ -3124,7 +3128,7 @@ def _recorded_update_manifest(view: Path, base: Path | None) -> dict[str, str] |
         if not project or not manifest_path:
             continue
         try:
-            if os.path.normcase(str(Path(project).resolve())) != target:
+            if os.path.normcase(str(Path(project).resolve())) not in targets:
                 continue
         except OSError:
             continue
