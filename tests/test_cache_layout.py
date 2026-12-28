@@ -225,3 +225,43 @@ def test_custom_operation_directory_uses_working_root_for_view_identity(
     assert project_state_dir_for(
         old, operation_root=operations
     ) == project_state_dir_for(new, operation_root=operations)
+
+
+def test_old_host_sweeps_jobs_even_with_existing_temp_directory(tmp_path, monkeypatch):
+    import os
+    import sys
+    from types import SimpleNamespace
+
+    from maafw_project_update.execution.host.plan_run import sweep_legacy_runner_jobs
+
+    config = SimpleNamespace(work_path=tmp_path, temp_path=tmp_path / "temp")
+    monkeypatch.setitem(
+        sys.modules, "auto_mas_core.host.core", SimpleNamespace(Config=config)
+    )
+    for name in ("data", "runtime", "temp"):
+        job = tmp_path / name / "maafw_runner_jobs/maafw-runner-job-old.json"
+        job.parent.mkdir(parents=True)
+        job.touch()
+        os.utime(job, (1, 1))
+    recent = job.with_name("maafw-runner-job-recent.json")
+    recent.touch()
+    sweep_legacy_runner_jobs()
+    assert not list(tmp_path.rglob("maafw-runner-job-old.json"))
+    assert recent.is_file()
+
+
+def test_clone_succeeds_when_old_baseline_is_locked(tmp_path, monkeypatch):
+    from maafw_project_update.host import embedded_project
+
+    source = "12345678-90ab-4cde-8000-123456789abc"
+    target = "90123456-78ab-4cde-8000-123456789abc"
+    view = embedded_project_dir(source, tmp_path)
+    view.mkdir(parents=True)
+    (view / "interface.json").write_text("{}")
+
+    def locked(*args):
+        raise PermissionError("locked")
+
+    monkeypatch.setattr(embedded_project, "discard_copy_update_baseline", locked)
+    assert embedded_project.clone_embedded_copy(source, target, tmp_path)
+    assert (embedded_project_dir(target, tmp_path) / "interface.json").is_file()

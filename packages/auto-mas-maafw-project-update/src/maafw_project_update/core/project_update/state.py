@@ -14,7 +14,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from maafw_interface.native.layout import cache_dir, prefer_existing, state_root
+from maafw_interface.native.layout import cache_dir, state_dir
 
 from maafw_project_update.core.path_key import resolved_path_str, strip_extended_prefix
 
@@ -32,16 +32,11 @@ from urllib.parse import urlsplit
 
 
 def default_operation_root(base: Path | None = None) -> Path:
-    root = base if base is not None else Path.cwd()
-    current = state_root(root) / "maafw_update_operations"
-    legacy = root / "data" / current.name
+    operations = state_dir("maafw_update_operations", base)
+    if operations.exists():
+        return operations
     # 旧流水可能已清空，仍要接续同级的 local-modified 留档。
-    if not current.exists() and not legacy.exists():
-        bucket = prefer_existing(
-            state_root(root) / "maafw_project_state", root / "data/maafw_project_state"
-        )
-        return bucket.parent / current.name
-    return prefer_existing(current, legacy)
+    return state_dir("maafw_project_state", base).parent / operations.name
 
 
 def default_cache_root(base: Path | None = None) -> Path:
@@ -49,9 +44,7 @@ def default_cache_root(base: Path | None = None) -> Path:
 
 
 def default_project_lock_root(base: Path | None = None) -> Path:
-    root = base if base is not None else Path.cwd()
-    current = state_root(root) / "maafw_project_locks"
-    return prefer_existing(current, root / "data" / current.name)
+    return state_dir("maafw_project_locks", base)
 
 
 LOCK_STALE_SECONDS = 30 * 60

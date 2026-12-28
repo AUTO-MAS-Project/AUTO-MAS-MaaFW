@@ -1519,9 +1519,13 @@ def sweep_legacy_runner_jobs() -> None:
     from auto_mas_core.utils import io as _utils_io
 
     jobs_dir = Config.temp_path / "maafw_runner_jobs"
-    _utils_io.migrate_legacy_dir(
-        Config.work_path / "runtime" / "maafw_runner_jobs", jobs_dir
-    )
+    for name in ("data", "runtime"):
+        legacy = Config.work_path / name / jobs_dir.name
+        if legacy.is_symlink() or legacy.is_junction():
+            continue
+        # 新目录已存在时不会再整目录搬迁，旧位置仍可能残留过期任务。
+        if not _utils_io.migrate_legacy_dir(legacy, jobs_dir):
+            _sweep_stale_runner_jobs(legacy)
     _sweep_stale_runner_jobs(jobs_dir)
 
 

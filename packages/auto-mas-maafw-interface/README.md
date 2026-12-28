@@ -21,7 +21,7 @@ MaaFramework ProjectInterface（`interface.json`）的解析、运行计划和 A
 - `build_maafw_run_plan(..., client_version="")`、`build_arranged_plan(..., client_version="")`：AUTO-MAS 客户端版本由调用方传入，写进 `piEnv["PI_CLIENT_VERSION"]`；库不去找宿主的 `res/version.json`。
 - `MaaFWWin32ControllerService.match_controller_windows(controller, list_windows=None)`：第二个参数是返回窗口列表的函数，只在控制器有窗口规则时才调用；需要扫描却没传时抛 `RuntimeError`。库不自己扫描窗口。
 
-`interface.loader` 在工作目录下用 `data/cache/maafw_interface_loader` 做磁盘缓存。`PI_CLIENT_MAAFW_VERSION` 与预览里的 `emulatorExtras` 是对已安装 maafw 的可选探测，没装就是空。
+`interface.loader` 在工作目录下用 `cache/maafw_interface_loader` 做磁盘缓存。`PI_CLIENT_MAAFW_VERSION` 与预览里的 `emulatorExtras` 是对已安装 maafw 的可选探测，没装就是空。
 
 ## 开发
 

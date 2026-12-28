@@ -50,6 +50,11 @@ def cache_dir(name: str, base: Path | None = None, *, previous: str = "data") ->
     return prefer_existing(cache_root(root) / name, root / previous / name)
 
 
+def state_dir(name: str, base: Path | None = None) -> Path:
+    root = base if base is not None else Path.cwd()
+    return prefer_existing(state_root(root) / name, root / "data" / name)
+
+
 def runtime_pool_root(base: Path | None = None) -> Path:
     return cache_dir("maafw_runtime_pool", base, previous="config")
 
@@ -105,6 +110,7 @@ __all__ = [
     "prefer_existing",
     "view_dir",
     "state_root",
+    "state_dir",
     "runtime_pool_root",
     "agent_venvs_root",
     "views_root",

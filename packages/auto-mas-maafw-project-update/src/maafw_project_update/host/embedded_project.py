@@ -2149,7 +2149,10 @@ def _clone_legacy_copy_locked(
         raise
     _remove_quietly(old_dir, "旧副本")
     # 目标的树整棵换了，更新器上一次记下的清单已经对不上（与重新导入同理）。
-    discard_copy_update_baseline(target_script_id, base)
+    try:
+        discard_copy_update_baseline(target_script_id, base)
+    except OSError as exc:
+        logger.warning(f"[MFW 内嵌] 丢弃旧更新基线失败: {target_dir.name} - {exc}")
     return True
 
 
