@@ -25,7 +25,7 @@ from typing import Any, Callable
 from maafw_interface.interface.agent_command import MaaFWAgentCommandPlan
 from maafw_interface.interface.models import MaaFWAgent
 from maafw_interface.native.architecture import supported_architecture_target
-from maafw_interface.native.layout import cache_root
+from maafw_interface.native.layout import runtime_pool_root as default_runtime_pool_root
 from maafw_interface.native.project_runtime import project_maafw_runtime_path
 from maafw_interface.native.requirement import (
     bundled_project_maafw_requirement,
@@ -253,7 +253,7 @@ def _borrow_pool_environment(
     route = _load_project_runtime_route(project)
     managed_project = bool(route.get("managed"))
     root = Path(
-        runtime_pool_root or managed_env_root or (cache_root() / "maafw_runtime_pool")
+        runtime_pool_root or managed_env_root or (default_runtime_pool_root())
     ).resolve()
     pool = runtime_pool or MaaFWRuntimePool(root)
     expected_pool_id = (

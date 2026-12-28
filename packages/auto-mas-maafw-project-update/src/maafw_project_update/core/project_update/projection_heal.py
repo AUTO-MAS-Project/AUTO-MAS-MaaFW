@@ -101,7 +101,7 @@ from .projection import (
     build_projection_rules,
 )
 from .projection_legacy import newly_kept
-from .state import DEFAULT_CACHE_ROOT
+from .state import default_cache_root
 from .timing import format_duration
 
 logger = logging.getLogger("automas.maafw.project_update.projection_heal")
@@ -587,7 +587,7 @@ async def find_gap(
         if gap is not None:
             return gap
     for cached in await asyncio.to_thread(
-        _cached_packages, Path(cache_root or DEFAULT_CACHE_ROOT), version
+        _cached_packages, Path(cache_root or default_cache_root()), version
     ):
         archive: zipfile.ZipFile | None = None
         try:

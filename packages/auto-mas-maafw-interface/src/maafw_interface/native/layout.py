@@ -9,6 +9,8 @@ from __future__ import annotations
 import uuid
 from pathlib import Path
 
+from ..path_key import resolved_path_str
+
 #: 项目子进程（agent 与给它准备环境的 pip）写 Python 字节码缓存的目录名，放在项目根下。
 #: 不设的话 pyc 会散进项目自带的 ``python/Lib`` 与 ``agent/``（M9A 一轮 2000 多个、15 MB），
 #: 副本从此和导入时对不上；``PYTHONDONTWRITEBYTECODE`` 不是替代——那会让每次启动多 1–2 s 编译。
@@ -34,6 +36,39 @@ def cache_root(base: Path | None = None) -> Path:
     return (base if base is not None else Path.cwd()) / CACHE_DIR_NAME
 
 
+def state_root(base: Path | None = None) -> Path:
+    return (base if base is not None else Path.cwd()) / "state"
+
+
+def runtime_pool_root(base: Path | None = None) -> Path:
+    return cache_root(base) / "maafw_runtime_pool"
+
+
+def agent_venvs_root(base: Path | None = None) -> Path:
+    return cache_root(base) / "maafw_agent_venvs"
+
+
+def views_root(base: Path | None = None) -> Path:
+    root = base if base is not None else Path.cwd()
+    current = root.joinpath(*EMBEDDED_COPIES_DIR_PARTS)
+    # 旧宿主尚未执行一次性迁移时，不把已有托管当成新项目。
+    old = root / "data/mfw"
+    return old if not current.exists() and old.is_dir() else current
+
+
+def legacy_view_dir_for(
+    project_path: str | Path, base: Path | None = None
+) -> Path | None:
+    """内嵌视图在迁移前的逻辑路径，供持久化分桶和旧清单匹配共用。"""
+    root = base if base is not None else Path.cwd()
+    view = Path(resolved_path_str(project_path))
+    if view.parent == Path(
+        resolved_path_str(root.joinpath(*EMBEDDED_COPIES_DIR_PARTS))
+    ):
+        return root / "data/mfw" / view.name
+    return None
+
+
 def view_dir(script_id: str, base: Path | None = None) -> Path:
     """托管的视图目录（有效项目根）：``<base>/cache/mfw/<托管 uuid 去连字符的前 12 位>``。
 
@@ -49,9 +84,7 @@ def view_dir(script_id: str, base: Path | None = None) -> Path:
         name = uuid.UUID(normalized).hex[:VIEW_DIR_NAME_LENGTH]
     except ValueError as exc:
         raise ValueError(f"scriptId 不是合法的 uuid：{script_id}") from exc
-    return (base if base is not None else Path.cwd()).joinpath(
-        *EMBEDDED_COPIES_DIR_PARTS, name
-    )
+    return views_root(base) / name
 
 
 __all__ = [
@@ -63,4 +96,9 @@ __all__ = [
     "VIEW_DIR_NAME_LENGTH",
     "cache_root",
     "view_dir",
+    "state_root",
+    "runtime_pool_root",
+    "agent_venvs_root",
+    "views_root",
+    "legacy_view_dir_for",
 ]

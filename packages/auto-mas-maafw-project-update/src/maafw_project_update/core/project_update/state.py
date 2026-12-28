@@ -10,11 +10,11 @@ import socket
 import threading
 import time
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from maafw_interface.native.layout import cache_root
+from maafw_interface.native.layout import cache_root, state_root
 
 from maafw_project_update.core.path_key import resolved_path_str, strip_extended_prefix
 
@@ -30,9 +30,19 @@ except ImportError:  # pragma: no cover - exercised on Windows CI only
 
 from urllib.parse import urlsplit
 
-DEFAULT_OPERATION_ROOT = Path.cwd() / "data" / "maafw_update_operations"
-DEFAULT_CACHE_ROOT = cache_root() / "maafw_update_cache"
-DEFAULT_PROJECT_LOCK_ROOT = Path.cwd() / "state" / "maafw_project_locks"
+
+def default_operation_root(base: Path | None = None) -> Path:
+    return state_root(base) / "maafw_update_operations"
+
+
+def default_cache_root(base: Path | None = None) -> Path:
+    return cache_root(base) / "maafw_update_cache"
+
+
+def default_project_lock_root(base: Path | None = None) -> Path:
+    return state_root(base) / "maafw_project_locks"
+
+
 LOCK_STALE_SECONDS = 30 * 60
 # How many times a waiter recreates a lock directory that was removed under it.
 MISSING_LOCK_DIR_RETRIES = 20
@@ -348,7 +358,7 @@ class DurableFileLock:
 @dataclass
 class UpdateOperationStore:
     operation_id: str
-    root: Path = DEFAULT_OPERATION_ROOT
+    root: Path = field(default_factory=default_operation_root)
 
     def __post_init__(self) -> None:
         self.operation_id = _safe_id(self.operation_id, label="operation id")
@@ -381,7 +391,7 @@ class UpdateOperationStore:
             str(operation_id or uuid.uuid4().hex),
             label="operation id",
         )
-        store = cls(value, root or DEFAULT_OPERATION_ROOT)
+        store = cls(value, root or default_operation_root())
         state = {
             "schemaVersion": 1,
             "operationId": value,
@@ -405,7 +415,7 @@ class UpdateOperationStore:
     ) -> "UpdateOperationStore":
         store = cls(
             _safe_id(str(operation_id).strip(), label="operation id"),
-            root or DEFAULT_OPERATION_ROOT,
+            root or default_operation_root(),
         )
         if not store.state_path.is_file():
             raise FileNotFoundError(f"update operation does not exist: {operation_id}")
@@ -523,16 +533,16 @@ def project_lock(
     normalized = resolved_path_str(project_path).casefold()
     key = hashlib.sha256(normalized.encode("utf-8")).hexdigest()
     return DurableFileLock(
-        (DEFAULT_PROJECT_LOCK_ROOT / f"{key}.lock").resolve(),
+        (default_project_lock_root() / f"{key}.lock").resolve(),
         timeout=timeout,
         allow_foreign_same_pid_reentry=project_lock_already_held,
     )
 
 
 __all__ = [
-    "DEFAULT_CACHE_ROOT",
-    "DEFAULT_OPERATION_ROOT",
-    "DEFAULT_PROJECT_LOCK_ROOT",
+    "default_cache_root",
+    "default_operation_root",
+    "default_project_lock_root",
     "DurableFileLock",
     "UpdateOperationStore",
     "artifact_lock",

@@ -59,6 +59,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from maafw_interface.native import layout
 from maafw_interface.native.requirement import (
     project_exact_maafw_version,
 )
@@ -96,7 +97,7 @@ def runtime_pool_root() -> Path:
 
     from auto_mas_core.host.core import Config
 
-    return Config.cache_path / "maafw_runtime_pool"
+    return layout.runtime_pool_root(Config.work_path)
 
 
 def agent_venvs_root() -> Path:
@@ -104,7 +105,7 @@ def agent_venvs_root() -> Path:
 
     from auto_mas_core.host.core import Config
 
-    return Config.cache_path / "maafw_agent_venvs"
+    return layout.agent_venvs_root(Config.work_path)
 
 
 def reconcile_agent_venvs(live_paths: list[str]) -> None:

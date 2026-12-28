@@ -55,7 +55,7 @@ import stat
 import threading
 import time
 import uuid
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from contextlib import suppress
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -69,7 +69,10 @@ from maafw_interface.native.layout import (
     EMBEDDED_PAYLOADS_DIR_NAME,
     EMBEDDED_SWITCH_DIR_NAME,
     PROJECT_PYCACHE_DIR_NAME,
+    legacy_view_dir_for,
+    views_root,
 )
+from maafw_interface.path_key import resolved_path_str
 
 from maafw_project_update._messages import tr
 from maafw_project_update.core.project_update import payloads
@@ -100,6 +103,7 @@ from maafw_project_update.core.project_update.release_check import (
     ReleaseVerdict,
     verify_tree,
 )
+from maafw_project_update.core.project_update.state import default_operation_root
 from maafw_project_update.host.project_path import (
     release_project_path_sync,
     try_reserve_project_path_sync,
@@ -145,7 +149,7 @@ def _fault(stage: str) -> None:
 
 
 def embedded_projects_root(base: Path | None = None) -> Path:
-    return (base if base is not None else Path.cwd()) / EMBEDDED_PROJECTS_DIR
+    return views_root(base)
 
 
 def payloads_root(base: Path | None = None) -> Path:
@@ -225,14 +229,6 @@ def _remove_quietly(path: Path, what: str) -> None:
         logger.warning(f"[MFW 内嵌] {what}清理失败，留待启动时清理: {path} - {exc}")
 
 
-def _update_operation_root(base: Path | None) -> Path:
-    """更新器的 operation 根；与 ``project_update/state.py`` 的默认值同一口径。"""
-
-    return (
-        (base if base is not None else Path.cwd()) / "data" / "maafw_update_operations"
-    )
-
-
 def discard_copy_update_baseline(script_id: str, base: Path | None = None) -> bool:
     """视图被整体换掉（重新导入 / 克隆）之后，丢掉更新器为这个路径记的清单与预检备忘。
 
@@ -243,10 +239,14 @@ def discard_copy_update_baseline(script_id: str, base: Path | None = None) -> bo
 
 
 def _discard_view_baseline(view: Path, base: Path | None) -> bool:
-    state_dir = project_state_dir_for(view, operation_root=_update_operation_root(base))
-    if state_dir.is_symlink() or not state_dir.is_dir():
-        return False
+    state_dir = project_state_dir_for(view, operation_root=default_operation_root(base))
     removed = False
+    # 淘汰本视图的已提交记录，避免下一次采纳误用被替换项目的清单。
+    for record, _ in _committed_updates(view, base):
+        record.unlink(missing_ok=True)
+        removed = True
+    if state_dir.is_symlink() or state_dir.is_junction() or not state_dir.is_dir():
+        return removed
     for child in list(state_dir.iterdir()):
         if child.name == LOCAL_MODIFIED_DIR_NAME:
             continue
@@ -839,7 +839,7 @@ def _is_content_superset(
 def _local_modified_dir(
     view: Path, from_id: str, to_id: str, base: Path | None
 ) -> Path:
-    state_dir = project_state_dir_for(view, operation_root=_update_operation_root(base))
+    state_dir = project_state_dir_for(view, operation_root=default_operation_root(base))
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
     return state_dir / LOCAL_MODIFIED_DIR_NAME / f"{from_id or 'none'}→{to_id}-{stamp}"
 
@@ -3100,6 +3100,33 @@ ADOPT_RUNTIME_FILES = RUNTIME_STATE_FILES
 _APPLY_COMMITTED = "committed"
 
 
+def _committed_updates(view: Path, base: Path | None) -> Iterator[tuple[Path, dict]]:
+    targets = {Path(resolved_path_str(view))}
+    previous = legacy_view_dir_for(view, base)
+    if previous is not None:
+        targets.add(Path(resolved_path_str(previous)))
+    for record in default_operation_root(base).glob("*/state.json"):
+        try:
+            if (
+                record.parent.is_symlink()
+                or record.parent.is_junction()
+                or record.is_symlink()
+            ):
+                continue
+            state = json.loads(record.read_text(encoding="utf-8"))
+            if not isinstance(state, dict) or state.get("status") != _APPLY_COMMITTED:
+                continue
+            project = state.get("projectPath")
+            if (
+                isinstance(project, str)
+                and project
+                and Path(resolved_path_str(project)) in targets
+            ):
+                yield record, state
+        except (OSError, ValueError):
+            continue
+
+
 def _recorded_update_manifest(view: Path, base: Path | None) -> dict[str, str] | None:
     """老的原地更新事务给这个副本记的包内清单 ``{rel: sha256}``（有的话）。
 
@@ -3107,34 +3134,22 @@ def _recorded_update_manifest(view: Path, base: Path | None) -> dict[str, str] |
     最近一次 ``committed`` 记录的 ``manifestPath`` 读。
     """
 
-    root = _update_operation_root(base)
-    if not root.is_dir():
-        return None
-    # 启动迁移会移动内嵌视图，旧更新记录仍以原绝对路径标识同一个托管。
-    targets = {os.path.normcase(str(view.resolve()))}
-    if view.parent == embedded_projects_root(base):
-        previous = root.parent / "mfw" / view.name
-        targets.add(os.path.normcase(str(previous.resolve())))
+    root = default_operation_root(base)
     best: tuple[float, Path] | None = None
-    for state_file in root.glob("*/state.json"):
-        try:
-            state = json.loads(state_file.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            continue
-        if not isinstance(state, dict) or state.get("status") != _APPLY_COMMITTED:
-            continue
-        project = str(state.get("projectPath") or "")
-        manifest_path = str(state.get("manifestPath") or "")
-        if not project or not manifest_path:
-            continue
-        try:
-            if os.path.normcase(str(Path(project).resolve())) not in targets:
-                continue
-        except OSError:
+    for _, state in _committed_updates(view, base):
+        manifest = state.get("manifestPath")
+        if not isinstance(manifest, str) or not manifest:
             continue
         stamp = float(state.get("updatedAt") or state.get("createdAt") or 0)
         if best is None or stamp > best[0]:
-            best = (stamp, Path(manifest_path))
+            # 旧记录保存绝对路径，操作目录和状态目录随宿主迁到 state/。
+            path = Path(resolved_path_str(manifest))
+            old_data = Path(resolved_path_str(root.parent.parent / "data"))
+            for name in (root.name, "maafw_project_state"):
+                if path.is_relative_to(old_data / name):
+                    path = root.parent / path.relative_to(old_data)
+                    break
+            best = (stamp, path)
     if best is None or not best[1].is_file():
         return None
     try:

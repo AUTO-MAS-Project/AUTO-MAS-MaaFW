@@ -53,7 +53,7 @@ from collections.abc import Callable, Iterable, Iterator
 from pathlib import Path
 from typing import Any
 
-from maafw_interface.native.layout import CACHE_DIR_NAME
+from maafw_interface.native.layout import agent_venvs_root
 from maafw_interface.path_key import resolved_path_str
 
 try:  # Windows 用字节区间锁，POSIX 用 lockf，与 DurableFileLock 一致
@@ -69,7 +69,6 @@ except ImportError:  # pragma: no cover - Windows
 logger = logging.getLogger("automas.maafw.agent_env.venv_share")
 
 AGENT_VENV_DIR_PREFIX = "maafw_venv_"
-DEFAULT_AGENT_VENV_ROOT_PARTS = (CACHE_DIR_NAME, "maafw_agent_venvs")
 SHARED_VENV_KEY_SCHEMA = 2
 SHARED_VENV_DIGEST_LENGTH = 16
 LEGACY_VENV_DIGEST_LENGTH = 12
@@ -85,7 +84,7 @@ VENV_LOCK_PROGRESS_SECONDS = 60.0
 
 
 def default_agent_venv_root() -> Path:
-    return Path.cwd().joinpath(*DEFAULT_AGENT_VENV_ROOT_PARTS)
+    return agent_venvs_root()
 
 
 def resolve_agent_venv_root(managed_env_root: str | Path | None) -> Path:

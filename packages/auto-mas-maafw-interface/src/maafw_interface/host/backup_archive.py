@@ -53,6 +53,7 @@ from maafw_interface.interface.models import (
     DUPLICATE_TASK_SUFFIX_SEPARATOR,
     PRETASK_TASK_PREFIX,
 )
+from maafw_interface.native.layout import legacy_view_dir_for
 
 from ._logging import get_logger
 
@@ -139,12 +140,18 @@ def group_overlay(overlay: dict) -> dict[str, dict]:
     return grouped
 
 
+def _backup_root(base: Path, script_id: str) -> Path:
+    current = base / "backup" / script_id / "MaaFWBackups"
+    old = base / "data" / script_id / "MaaFWBackups"
+    return old if not current.exists() and old.is_dir() else current
+
+
 def mas_backup_root(script_id: str, user_id: str) -> Path:
     """MAS 池归档根：``backup/{script_id}/MaaFWBackups/mas/{user_id}``（恒按账号）。"""
 
     from auto_mas_core.host.core import Config
 
-    return Config.backup_path / script_id / "MaaFWBackups" / "mas" / user_id
+    return _backup_root(Config.work_path, script_id) / "mas" / user_id
 
 
 def archive_mas_backup(
@@ -222,13 +229,9 @@ def native_backup_root(script_id: str, project_path: str | Path) -> Path:
     from auto_mas_core.host.core import Config
 
     # 原生备份按绝对路径分桶。内嵌视图移入缓存后仍沿用原键，避免已有快照消失。
-    key_path = Path(project_path)
-    if key_path.parent == Config.cache_path / "mfw":
-        key_path = Config.data_path / "mfw" / key_path.name
+    key_path = legacy_view_dir_for(project_path, Config.work_path) or Path(project_path)
     return (
-        Config.backup_path
-        / script_id
-        / "MaaFWBackups"
+        _backup_root(Config.work_path, script_id)
         / "native"
         / _utils_config_archive().config_root_key(key_path)
     )

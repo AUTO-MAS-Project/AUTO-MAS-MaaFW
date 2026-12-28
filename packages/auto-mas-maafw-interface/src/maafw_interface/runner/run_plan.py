@@ -1684,7 +1684,7 @@ def _build_pi_env(
     ``cwd=request.project_path``，任务类传的是计划的 ``path``），runner 的 ``Toolkit.init_option`` 也以它为用户路径，
     MaaFramework 的 ``config/maa_option.json`` 与 ``debug/maafw.log`` 都落在它下面；项目自己
     读写的 ``config/``、``debug/`` 是视图私有文件，换版本时随视图带走。MAS 自己的工作目录
-    （后端 cwd）与 ``data/maafw_project_state`` 都不是子进程会去读写的地方，不取它们。
+    （后端 cwd）与 ``state/maafw_project_state`` 都不是子进程会去读写的地方，不取它们。
     """
 
     controller_payload = _resolve_i18n_value(

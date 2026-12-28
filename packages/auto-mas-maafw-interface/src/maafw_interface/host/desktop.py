@@ -50,10 +50,13 @@ def _running(path: Path) -> bool:
 
 
 async def prepare_display(device, resolution, log):
+    from auto_mas_core.host.core import Config
     from auto_mas_core.host.utils_common_game_resolution import (
         UnityGameResolutionOverride,
         parse_resolution_option,
     )
+
+    from maafw_interface.native.layout import state_root
 
     info = device.control.config.info
     target = parse_resolution_option(resolution)
@@ -66,7 +69,11 @@ async def prepare_display(device, resolution, log):
         path = Path(executable).resolve()
         if not path.is_file() or _running(path):
             return None
-        override = UnityGameResolutionOverride.for_executable(path, *target)
+        override = UnityGameResolutionOverride.for_executable(
+            path,
+            *target,
+            journal_dir=state_root(Config.work_path) / "maafw_resolution_journal",
+        )
         if override is None:
             return None
         override.apply()

@@ -47,5 +47,89 @@ def test_moved_view_can_adopt_its_old_manifest(tmp_path):
             }
         )
     )
+    (tmp_path / "state").mkdir()
+    record.parent.rename(tmp_path / "state/maafw_update_operations")
     assert _recorded_update_manifest(view, tmp_path) == {"file": "aabb"}
     assert _recorded_update_manifest(view.with_name("0123456789ab"), tmp_path) is None
+
+    from maafw_project_update.core.project_update import project_state_dir_for
+    from maafw_project_update.host.embedded_project import _discard_view_baseline
+
+    root = tmp_path / "state/maafw_update_operations"
+    old = tmp_path / "data/mfw" / view.name
+    bucket = project_state_dir_for(old, operation_root=root)
+    assert project_state_dir_for(view, operation_root=root) == bucket
+    saved = bucket / "local-modified/original"
+    saved.parent.mkdir(parents=True)
+    saved.touch()
+    (bucket / "manifest.json").touch()
+    (root / "other").mkdir()
+    other = root / "other/state.json"
+    other.write_text(
+        json.dumps({"status": "committed", "projectPath": str(tmp_path / "other")})
+    )
+    assert _discard_view_baseline(view, tmp_path)
+    assert _recorded_update_manifest(view, tmp_path) is None
+    assert saved.exists() and other.exists()
+    assert not (bucket / "manifest.json").exists()
+
+
+def test_roots_follow_working_directory(tmp_path, monkeypatch):
+    import os
+    from pathlib import Path
+
+    from maafw_interface.native.layout import legacy_view_dir_for
+    from maafw_project_update.core.project_update import state
+
+    monkeypatch.chdir(tmp_path)
+    assert state.default_operation_root() == tmp_path / "state/maafw_update_operations"
+    assert state.default_project_lock_root() == tmp_path / "state/maafw_project_locks"
+    assert state.default_cache_root() == tmp_path / "cache/maafw_update_cache"
+    view = Path("cache/mfw/1234567890ab")
+    old = tmp_path / "data/mfw" / view.name
+    assert legacy_view_dir_for(view) == old
+    if os.name == "nt":
+        assert legacy_view_dir_for("\\\\?\\" + str(tmp_path / view)) == old
+    old.mkdir(parents=True)
+    assert view_dir("12345678-90ab-4cde-8000-123456789abc") == old
+
+
+def test_native_backup_key_survives_view_migration(tmp_path, monkeypatch):
+    import os
+    import sys
+    from types import SimpleNamespace
+
+    from maafw_interface.host import backup_archive
+    from maafw_interface.path_key import resolved_path_str
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setitem(
+        sys.modules,
+        "auto_mas_core.host.core",
+        SimpleNamespace(Config=SimpleNamespace(work_path=tmp_path)),
+    )
+    old = tmp_path / "data/mfw/1234567890ab"
+
+    def key(path):
+        assert resolved_path_str(path) == str(old)
+        return "key"
+
+    monkeypatch.setattr(
+        backup_archive,
+        "_utils_config_archive",
+        lambda: SimpleNamespace(config_root_key=key),
+    )
+    archive = tmp_path / "data/owner/MaaFWBackups"
+    archive.mkdir(parents=True)
+    assert backup_archive.native_backup_root("owner", old) == archive / "native/key"
+    current = tmp_path / "backup/owner/MaaFWBackups"
+    current.parent.mkdir(parents=True)
+    archive.rename(current)
+    view = "cache/mfw/1234567890ab"
+    assert backup_archive.native_backup_root("owner", view) == current / "native/key"
+    if os.name == "nt":
+        extended = "\\\\?\\" + str(tmp_path / view)
+        assert (
+            backup_archive.native_backup_root("owner", extended)
+            == current / "native/key"
+        )

@@ -5,7 +5,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from maafw_interface.native.layout import cache_root
+from maafw_interface.native.layout import runtime_pool_root as default_runtime_pool_root
 from packaging.specifiers import InvalidSpecifier, SpecifierSet
 from packaging.version import InvalidVersion, Version
 
@@ -23,7 +23,7 @@ class MaaFWRuntimePoolService:
         *,
         installer: RuntimeInstaller | None = install_python_runtime,
     ) -> None:
-        root = pool_root or (cache_root() / "maafw_runtime_pool")
+        root = pool_root or (default_runtime_pool_root())
         self.pool = MaaFWRuntimePool(root, installer=installer)
 
     @property

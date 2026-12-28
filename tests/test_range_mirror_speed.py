@@ -274,7 +274,9 @@ async def test_prefetch_needs_the_same_release_asset(tmp_path, monkeypatch, rid,
         raise OSError("download boundary")
 
     monkeypatch.setattr(updater, "download_resumable", download)
-    monkeypatch.setattr(updater, "DEFAULT_OPERATION_ROOT", tmp_path / "operations")
+    monkeypatch.setattr(
+        updater, "default_operation_root", lambda: tmp_path / "operations"
+    )
     with pytest.raises(updater.MaaFWProjectUpdateError, match="download boundary"):
         await updater.apply_maafw_project_update(
             tmp_path,

@@ -91,7 +91,7 @@ from .projection_heal import (
     repoint_latest,
     write_archive_skeleton,
 )
-from .state import DEFAULT_CACHE_ROOT
+from .state import default_cache_root
 
 logger = logging.getLogger("automas.maafw.project_update.release_check")
 
@@ -368,7 +368,7 @@ async def fetch_release_listing(
         "tree_gate": tree_gate,
     }
     for cached in await asyncio.to_thread(
-        _cached_packages, Path(cache_root or DEFAULT_CACHE_ROOT), version
+        _cached_packages, Path(cache_root or default_cache_root()), version
     ):
 
         def from_cache(path: Path = cached) -> ReleaseListing:
