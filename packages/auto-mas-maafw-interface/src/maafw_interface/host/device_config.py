@@ -447,11 +447,44 @@ def select_avd_extras(
         return device_config.model_copy(
             update={"config": config, "inputMethods": _ADB_INPUT_ALL}
         )
+    # MaaFramework < 6.0.0-beta.1 不带 ModAVDExtras；在新版 ModAVD 上 AVDExtras (WebRTC)
+    # 可能无法建立连接，改为移除 avd/modavd 增强配置并回落到标准 ADB 截图 + Maatouch 输入。
+    command = config.get("command")
+    if isinstance(command, dict):
+        rest = {
+            key: value
+            for key, value in command.items()
+            if key not in {"EmuWebrtcStart", "EmuWebrtcStop"}
+        }
+        if rest:
+            config["command"] = rest
+        else:
+            config.pop("command")
+    extras_rest = {
+        key: value
+        for key, value in extras.items()
+        if key not in {"avd", "modavd"}
+    }
+    if extras_rest:
+        config["extras"] = extras_rest
+    else:
+        config.pop("extras", None)
+    fallback_screencap = _remove_method(
+        _ADB_SCREENCAP_DEFAULT,
+        _ADB_SCREENCAP_EMULATOR_EXTRAS,
+        _ADB_SCREENCAP_DEFAULT,
+    )
     log(
         f"MaaFramework {maafw_version or '版本未知'} 不带 ModAVDExtras（6.0.0-beta.1 起才有）："
-        "截图走 AVDExtras，触控走 Maatouch"
+        "回落到标准 ADB 截图，触控走 Maatouch"
     )
-    return device_config.model_copy(update={"config": config})
+    return device_config.model_copy(
+        update={
+            "config": config,
+            "screencapMethods": fallback_screencap,
+            "inputMethods": _ADB_INPUT_DEFAULT,
+        }
+    )
 
 
 def _avd_extras(config: Any) -> dict[str, Any]:
