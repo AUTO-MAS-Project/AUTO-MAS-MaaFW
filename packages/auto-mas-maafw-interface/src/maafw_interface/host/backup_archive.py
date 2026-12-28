@@ -53,7 +53,7 @@ from maafw_interface.interface.models import (
     DUPLICATE_TASK_SUFFIX_SEPARATOR,
     PRETASK_TASK_PREFIX,
 )
-from maafw_interface.native.layout import legacy_view_dir_for
+from maafw_interface.native.layout import legacy_view_dir_for, prefer_existing
 
 from ._logging import get_logger
 
@@ -143,7 +143,7 @@ def group_overlay(overlay: dict) -> dict[str, dict]:
 def _backup_root(base: Path, script_id: str) -> Path:
     current = base / "backup" / script_id / "MaaFWBackups"
     old = base / "data" / script_id / "MaaFWBackups"
-    return old if not current.exists() and old.is_dir() else current
+    return prefer_existing(current, old)
 
 
 def mas_backup_root(script_id: str, user_id: str) -> Path:

@@ -47,9 +47,9 @@ PROJECT_STATE_DIR_NAME = "maafw_project_state"
 def _resolve_project_state_dir(project_path: Path, operation_root: Path) -> Path:
     """纯路径推导：不碰文件系统，供创建路径与只读探测共用。"""
 
-    key = (
-        legacy_view_dir_for(project_path, operation_root.parent.parent) or project_path
-    )
+    parent = operation_root.parent
+    base = parent.parent if parent.name in {"state", "data"} else None
+    key = legacy_view_dir_for(project_path, base) or project_path
     normalized = resolved_path_str(key).casefold()
     project_key = hashlib.sha256(normalized.encode("utf-8")).hexdigest()[:24]
     state_root = (

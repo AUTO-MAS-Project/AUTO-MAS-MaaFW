@@ -51,7 +51,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from maafw_interface.native.layout import cache_root
+from maafw_interface.native.layout import cache_dir
 from maafw_interface.path_key import resolved_path_str
 
 from ._logging import get_logger
@@ -96,7 +96,7 @@ def _cache_root() -> Path:
 
     from auto_mas_core.host.core import Config
 
-    return cache_root(Config.work_path) / "maafw_env_cache"
+    return cache_dir("maafw_env_cache", Config.work_path, previous="config")
 
 
 def _cache_path(project_path: str | Path) -> Path:

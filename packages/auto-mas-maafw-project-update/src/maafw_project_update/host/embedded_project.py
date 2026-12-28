@@ -243,7 +243,7 @@ def _discard_view_baseline(view: Path, base: Path | None) -> bool:
     removed = False
     # 淘汰本视图的已提交记录，避免下一次采纳误用被替换项目的清单。
     for record, _ in _committed_updates(view, base):
-        record.unlink(missing_ok=True)
+        remove_tree(record.parent)
         removed = True
     if state_dir.is_symlink() or state_dir.is_junction() or not state_dir.is_dir():
         return removed
@@ -3105,7 +3105,10 @@ def _committed_updates(view: Path, base: Path | None) -> Iterator[tuple[Path, di
     previous = legacy_view_dir_for(view, base)
     if previous is not None:
         targets.add(Path(resolved_path_str(previous)))
-    for record in default_operation_root(base).glob("*/state.json"):
+    root = default_operation_root(base)
+    if root.is_symlink() or root.is_junction():
+        return
+    for record in root.glob("*/state.json"):
         try:
             if (
                 record.parent.is_symlink()
@@ -3144,7 +3147,7 @@ def _recorded_update_manifest(view: Path, base: Path | None) -> dict[str, str] |
         if best is None or stamp > best[0]:
             # 旧记录保存绝对路径，操作目录和状态目录随宿主迁到 state/。
             path = Path(resolved_path_str(manifest))
-            old_data = Path(resolved_path_str(root.parent.parent / "data"))
+            old_data = Path(resolved_path_str((base or Path.cwd()) / "data"))
             for name in (root.name, "maafw_project_state"):
                 if path.is_relative_to(old_data / name):
                     path = root.parent / path.relative_to(old_data)

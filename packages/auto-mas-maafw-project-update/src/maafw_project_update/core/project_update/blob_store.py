@@ -39,7 +39,7 @@ import uuid
 from dataclasses import dataclass
 from pathlib import Path
 
-from maafw_interface.native.layout import cache_root
+from maafw_interface.native.layout import cache_dir
 
 BLOB_STORE_DIR_NAME = "maafw_blobs"
 LINK_MIN_BYTES = 64 * 1024
@@ -81,7 +81,7 @@ class RuntimeBlobStore:
 
     @classmethod
     def default(cls, base: Path | None = None) -> RuntimeBlobStore:
-        return cls(cache_root(base) / BLOB_STORE_DIR_NAME)
+        return cls(cache_dir(BLOB_STORE_DIR_NAME, base))
 
     def blob_path(self, digest: str) -> Path:
         return self.root / digest[:2] / digest

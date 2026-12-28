@@ -14,7 +14,7 @@ from collections.abc import MutableMapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
-from maafw_interface.native.layout import cache_root
+from maafw_interface.native.layout import cache_dir
 from maafw_interface.native.offline_dependencies import offline_dependency_files
 from maafw_interface.native.project_runtime import probe_bundled_maafw_version
 from maafw_interface.native.requirement import (
@@ -94,7 +94,7 @@ def default_agent_constraint_dir() -> Path:
     :data:`AGENT_PIP_CONSTRAINT_DIR_ENV` 放进给 worker 的环境变量。
     """
 
-    return cache_root() / "maafw_agent_constraints"
+    return cache_dir("maafw_agent_constraints")
 
 
 @dataclass(frozen=True)

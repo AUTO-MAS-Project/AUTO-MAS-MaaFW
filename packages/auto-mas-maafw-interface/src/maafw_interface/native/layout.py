@@ -40,20 +40,26 @@ def state_root(base: Path | None = None) -> Path:
     return (base if base is not None else Path.cwd()) / "state"
 
 
+def prefer_existing(current: Path, legacy: Path) -> Path:
+    """旧宿主没有启动迁移，已存在的目录继续原地使用。两边并存时以新目录为准。"""
+    return legacy if not current.exists() and legacy.is_dir() else current
+
+
+def cache_dir(name: str, base: Path | None = None, *, previous: str = "data") -> Path:
+    root = base if base is not None else Path.cwd()
+    return prefer_existing(cache_root(root) / name, root / previous / name)
+
+
 def runtime_pool_root(base: Path | None = None) -> Path:
-    return cache_root(base) / "maafw_runtime_pool"
+    return cache_dir("maafw_runtime_pool", base, previous="config")
 
 
 def agent_venvs_root(base: Path | None = None) -> Path:
-    return cache_root(base) / "maafw_agent_venvs"
+    return cache_dir("maafw_agent_venvs", base, previous="config")
 
 
 def views_root(base: Path | None = None) -> Path:
-    root = base if base is not None else Path.cwd()
-    current = root.joinpath(*EMBEDDED_COPIES_DIR_PARTS)
-    # 旧宿主尚未执行一次性迁移时，不把已有托管当成新项目。
-    old = root / "data/mfw"
-    return old if not current.exists() and old.is_dir() else current
+    return cache_dir(EMBEDDED_COPIES_DIR_PARTS[-1], base)
 
 
 def legacy_view_dir_for(
@@ -95,6 +101,8 @@ __all__ = [
     "PROJECT_PYCACHE_DIR_NAME",
     "VIEW_DIR_NAME_LENGTH",
     "cache_root",
+    "cache_dir",
+    "prefer_existing",
     "view_dir",
     "state_root",
     "runtime_pool_root",

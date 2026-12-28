@@ -70,6 +70,7 @@ def test_moved_view_can_adopt_its_old_manifest(tmp_path):
     )
     assert _discard_view_baseline(view, tmp_path)
     assert _recorded_update_manifest(view, tmp_path) is None
+    assert not (root / "old").exists()
     assert saved.exists() and other.exists()
     assert not (bucket / "manifest.json").exists()
 
@@ -133,3 +134,94 @@ def test_native_backup_key_survives_view_migration(tmp_path, monkeypatch):
             backup_archive.native_backup_root("owner", extended)
             == current / "native/key"
         )
+
+
+def test_unmigrated_host_keeps_existing_pools_and_operation_state(
+    tmp_path, monkeypatch
+):
+    import sys
+    from types import SimpleNamespace
+
+    from maafw_interface.interface.loader import _disk_cache_dir
+    from maafw_project_update.core.project_update import project_state_dir_for, state
+    from maafw_project_update.environment.core.agent_env.pip_constraint import (
+        default_agent_constraint_dir,
+    )
+    from maafw_project_update.environment.host import env_cache
+    from maafw_project_update.host.embedded_project import (
+        _discard_view_baseline,
+        _recorded_update_manifest,
+    )
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setitem(
+        sys.modules,
+        "auto_mas_core.host.core",
+        SimpleNamespace(Config=SimpleNamespace(work_path=tmp_path)),
+    )
+    data = tmp_path / "data"
+    config = tmp_path / "config"
+    script = "12345678-90ab-4cde-8000-123456789abc"
+    view = data / "mfw/1234567890ab"
+    for directory in (
+        view,
+        data / "maafw_blobs",
+        data / "cache/maafw_interface_loader",
+        data / "maafw_agent_constraints",
+        data / "maafw_update_cache",
+        data / "maafw_project_locks",
+        config / "maafw_runtime_pool",
+        config / "maafw_agent_venvs",
+        config / "maafw_env_cache",
+    ):
+        directory.mkdir(parents=True)
+    root = data / "maafw_update_operations"
+    record = root / "previous"
+    record.mkdir(parents=True)
+    manifest = record / "manifest.json"
+    manifest.write_text(json.dumps({"files": {"file": "AAAA"}}))
+    (record / "state.json").write_text(
+        json.dumps(
+            {
+                "status": "committed",
+                "manifestPath": str(manifest),
+                "projectPath": str(view),
+            }
+        )
+    )
+    assert embedded_project_dir(script) == view
+    assert RuntimeBlobStore.default().root == data / "maafw_blobs"
+    assert MaaFWRuntimePoolService().pool.root == config / "maafw_runtime_pool"
+    assert default_agent_venv_root() == config / "maafw_agent_venvs"
+    assert env_cache._cache_root() == config / "maafw_env_cache"
+    assert _disk_cache_dir() == data / "cache/maafw_interface_loader"
+    assert default_agent_constraint_dir() == data / "maafw_agent_constraints"
+    assert state.default_cache_root() == data / "maafw_update_cache"
+    assert state.default_project_lock_root() == data / "maafw_project_locks"
+    assert state.default_operation_root() == root
+    bucket = project_state_dir_for(view)
+    assert bucket.parent == data / "maafw_project_state"
+    saved = bucket / "local-modified/file"
+    saved.parent.mkdir(parents=True)
+    saved.touch()
+    assert _recorded_update_manifest(view, None) == {"file": "aaaa"}
+    assert _discard_view_baseline(view, None)
+    assert saved.exists() and not record.exists()
+    root.rmdir()
+    assert project_state_dir_for(view) == bucket
+    assert not (tmp_path / "cache").exists()
+    assert not (tmp_path / "state").exists()
+
+
+def test_custom_operation_directory_uses_working_root_for_view_identity(
+    tmp_path, monkeypatch
+):
+    from maafw_project_update.core.project_update import project_state_dir_for
+
+    monkeypatch.chdir(tmp_path)
+    operations = tmp_path / "operations"
+    old = tmp_path / "data/mfw/1234567890ab"
+    new = tmp_path / "cache/mfw/1234567890ab"
+    assert project_state_dir_for(
+        old, operation_root=operations
+    ) == project_state_dir_for(new, operation_root=operations)
