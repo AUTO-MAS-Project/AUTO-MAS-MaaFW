@@ -13,7 +13,6 @@ import time
 from collections.abc import Awaitable, Callable, Sequence
 from contextlib import suppress
 from dataclasses import dataclass
-from pathlib import Path
 
 from auto_mas_core.host.utils import get_logger
 
@@ -266,7 +265,9 @@ def _discard_legacy_update_state(
     中为用户留下的原文件始终保留。
     """
 
-    operations = Path.cwd() / "data" / "maafw_update_operations"
+    from maafw_project_update.core.project_update.state import default_operation_root
+
+    operations = default_operation_root()
     if operations.is_dir():
         for record in operations.iterdir():
             state_file = record / "state.json"
@@ -286,7 +287,7 @@ def _discard_legacy_update_state(
                 logger.warning(f"清理作废的更新记录失败: {record} - {exc}")
     if keep_adoption_baseline:
         return
-    state_root = Path.cwd() / "data" / "maafw_project_state"
+    state_root = operations.parent / "maafw_project_state"
     if state_root.is_dir():
         for state_dir in state_root.iterdir():
             if not state_dir.is_dir():

@@ -24,9 +24,9 @@ from maafw_project_update.core.path_key import resolved_path_str
 
 from .contracts import artifact_id_for, normalise_sha256
 from .state import (
-    DEFAULT_CACHE_ROOT,
     UpdateOperationStore,
     artifact_lock,
+    default_cache_root,
     redact_text,
     redact_url,
 )
@@ -190,7 +190,7 @@ def prune_update_cache(
     """
 
     report = CachePruneReport()
-    root = (cache_root or DEFAULT_CACHE_ROOT).resolve(strict=False)
+    root = (cache_root or default_cache_root()).resolve(strict=False)
     if not root.is_dir():
         return report
     cutoff = time.time() - max(0.0, max_age_seconds)
@@ -238,7 +238,7 @@ def discard_cached_package(
     回收也轮不到它）。只认缓存根下的条目，别处的路径不碰；返回是否真作废了什么。
     """
 
-    root = (cache_root or DEFAULT_CACHE_ROOT).resolve(strict=False)
+    root = (cache_root or default_cache_root()).resolve(strict=False)
     path = Path(package_path).resolve(strict=False)
     directory = path.parent
     if directory.parent != root or not re.fullmatch(r"[0-9a-f]{24}", directory.name):
@@ -546,7 +546,7 @@ async def download_resumable(
     expected = normalise_sha256(expected_sha256)
     if expected_sha256 and expected is None:
         raise RuntimeError("update package expected sha256 is invalid")
-    root = (cache_root or DEFAULT_CACHE_ROOT).resolve()
+    root = (cache_root or default_cache_root()).resolve()
     stable_id = artifact_id_for(source, version, validated_url, explicit=artifact_id)
     directory, partial_path, metadata_path = _artifact_paths(root, stable_id)
     directory.mkdir(parents=True, exist_ok=True)

@@ -17,7 +17,7 @@ from urllib.parse import urlsplit
 from maafw_interface.interface.agent_command import MaaFWAgentCommandPlan
 from maafw_interface.interface.agent_entry import describe_uv_agent, is_uv_launcher
 from maafw_interface.log_redact import DETAIL_LOG_PREFIX, mask_home_path
-from maafw_interface.native.layout import EMBEDDED_COPIES_DIR_PARTS
+from maafw_interface.native.layout import views_root
 from maafw_interface.native.offline_dependencies import describe_self_install_materials
 from maafw_interface.native.requirement import resolve_project_maafw_requirement
 from maafw_interface.native.requirements_file import (
@@ -577,12 +577,10 @@ def _stale_maafw_dist_infos(python_exe: str | Path) -> list[Path]:
 
 
 def _is_embedded_copy(project_path: Path) -> bool:
-    """项目目录是不是 AUTO-MAS 自己的内嵌副本（``data/mfw/<托管 id>``）。"""
+    """项目目录是不是 AUTO-MAS 自己的内嵌副本（``cache/mfw/<托管 id>``）。"""
 
     try:
-        project_path.resolve().relative_to(
-            Path.cwd().joinpath(*EMBEDDED_COPIES_DIR_PARTS).resolve()
-        )
+        project_path.resolve().relative_to(views_root().resolve())
     except (ValueError, OSError):
         return False
     return True

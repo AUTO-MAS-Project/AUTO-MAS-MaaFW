@@ -79,7 +79,7 @@ from maafw_project_update.host.project_path import (
 logger = get_logger("MFW 版本同步")
 
 # 进程内的谱系锁：同一项目的两次更新串行，后者拿到锁时先同步到组、再查一次远端就会
-# 发现「已是最新」，不再下载。只有一个后端进程写 data/mfw，worker 子进程不更新项目，
+# 发现「已是最新」，不再下载。只有一个后端进程写 cache/mfw，worker 子进程不更新项目，
 # 所以进程内锁就够（DurableFileLock 按线程重入，跨 await 持有时换了工作线程会失效）。
 _LINEAGE_LOCKS: weakref.WeakKeyDictionary[
     asyncio.AbstractEventLoop, dict[str, asyncio.Lock]

@@ -51,6 +51,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from maafw_interface.native.layout import cache_dir
 from maafw_interface.path_key import resolved_path_str
 
 from ._logging import get_logger
@@ -91,9 +92,11 @@ def _host_python_identity() -> dict[str, str]:
 
 
 def _cache_root() -> Path:
-    """与运行池同级放在 ``config/`` 下，用户清运行池时顺手也能看到它。"""
+    """与运行池同级放在 ``cache/`` 下，用户清运行池时顺手也能看到它。"""
 
-    return Path.cwd() / "config" / "maafw_env_cache"
+    from auto_mas_core.host.core import Config
+
+    return cache_dir("maafw_env_cache", Config.work_path, previous="config")
 
 
 def _cache_path(project_path: str | Path) -> Path:

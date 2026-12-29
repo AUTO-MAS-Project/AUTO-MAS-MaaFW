@@ -12,7 +12,7 @@ from maafw_project_update.host import project_path as views
 
 @pytest.mark.asyncio
 async def test_stale_release_does_not_unlock_new_owner(monkeypatch, tmp_path):
-    monkeypatch.setattr(state, "DEFAULT_PROJECT_LOCK_ROOT", tmp_path / "locks")
+    monkeypatch.setattr(state, "default_project_lock_root", lambda: tmp_path / "locks")
     path = tmp_path / "project"
     one, two = await asyncio.gather(
         views.try_reserve_project_path(path), views.try_reserve_project_path(path / ".")
@@ -31,12 +31,12 @@ async def test_stale_release_does_not_unlock_new_owner(monkeypatch, tmp_path):
 def test_child_process_cannot_enter_reserved_view(monkeypatch, tmp_path):
     path = tmp_path / "project"
     locks = tmp_path / "locks"
-    monkeypatch.setattr(state, "DEFAULT_PROJECT_LOCK_ROOT", locks)
+    monkeypatch.setattr(state, "default_project_lock_root", lambda: locks)
     code = """
 from pathlib import Path
 import sys
 from maafw_project_update.core.project_update import state
-state.DEFAULT_PROJECT_LOCK_ROOT = Path(sys.argv[1])
+state.default_project_lock_root = lambda: Path(sys.argv[1])
 try:
     with state.project_lock(Path(sys.argv[2]), timeout=0):
         print("free")
@@ -71,7 +71,7 @@ async def test_open_reservation_transfer(monkeypatch, tmp_path, delivered):
         pass
 
     server = Project()
-    monkeypatch.setattr(state, "DEFAULT_PROJECT_LOCK_ROOT", tmp_path / "locks")
+    monkeypatch.setattr(state, "default_project_lock_root", lambda: tmp_path / "locks")
     path = tmp_path / "view"
     token = views.try_reserve_project_path_sync(path)
 

@@ -14,6 +14,7 @@ from collections.abc import MutableMapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
+from maafw_interface.native.layout import cache_dir
 from maafw_interface.native.offline_dependencies import offline_dependency_files
 from maafw_interface.native.project_runtime import probe_bundled_maafw_version
 from maafw_interface.native.requirement import (
@@ -80,7 +81,7 @@ def pin_agent_maafw_requirement(
 
 
 #: 宿主经 worker 的环境告诉 worker 把 agent 运行期 pip 约束文件写在哪（AUTO-MAS 自己的
-#: ``data/maafw_agent_constraints``）。没设（本地直接跑 runner、测试）就不注入。
+#: ``cache/maafw_agent_constraints``）。没设（本地直接跑 runner、测试）就不注入。
 AGENT_PIP_CONSTRAINT_DIR_ENV = "AUTO_MAS_MAAFW_AGENT_CONSTRAINT_DIR"
 #: 注入给 agent 子进程的约束变量：pip 认 ``PIP_CONSTRAINT``，``uv pip`` 认 ``UV_CONSTRAINT``。
 AGENT_PIP_CONSTRAINT_ENV_KEYS: tuple[str, ...] = ("PIP_CONSTRAINT", "UV_CONSTRAINT")
@@ -93,7 +94,7 @@ def default_agent_constraint_dir() -> Path:
     :data:`AGENT_PIP_CONSTRAINT_DIR_ENV` 放进给 worker 的环境变量。
     """
 
-    return Path.cwd() / "data" / "maafw_agent_constraints"
+    return cache_dir("maafw_agent_constraints")
 
 
 @dataclass(frozen=True)

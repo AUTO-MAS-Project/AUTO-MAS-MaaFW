@@ -14,6 +14,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
+from maafw_interface.native.layout import runtime_pool_root as default_runtime_pool_root
 from packaging.version import InvalidVersion, Version
 
 from ._shared import (
@@ -81,7 +82,7 @@ class MaaFWRuntimePool:
         *,
         installer: RuntimeInstaller | None = None,
     ) -> None:
-        default_root = Path.cwd() / "config" / "maafw_runtime_pool"
+        default_root = default_runtime_pool_root()
         requested_root = Path(root)
         if not requested_root.is_absolute():
             raise MaaFWRuntimePoolError(

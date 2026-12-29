@@ -21,6 +21,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Mapping
 
+from maafw_interface.native.layout import legacy_view_dir_for
+
 from maafw_project_update.core.path_key import resolved_path_str
 
 from .contracts import (
@@ -28,7 +30,7 @@ from .contracts import (
     is_within,
     safe_relative_path,
 )
-from .state import DEFAULT_OPERATION_ROOT
+from .state import default_operation_root
 
 ZIP_MAX_ENTRIES = 100_000
 ZIP_MAX_EXPANDED_BYTES = 8 * 1024 * 1024 * 1024
@@ -45,7 +47,10 @@ PROJECT_STATE_DIR_NAME = "maafw_project_state"
 def _resolve_project_state_dir(project_path: Path, operation_root: Path) -> Path:
     """纯路径推导：不碰文件系统，供创建路径与只读探测共用。"""
 
-    normalized = resolved_path_str(project_path).casefold()
+    parent = operation_root.parent
+    base = parent.parent if parent.name in {"state", "data"} else None
+    key = legacy_view_dir_for(project_path, base) or project_path
+    normalized = resolved_path_str(key).casefold()
     project_key = hashlib.sha256(normalized.encode("utf-8")).hexdigest()[:24]
     state_root = (
         operation_root.resolve(strict=False).parent / PROJECT_STATE_DIR_NAME
@@ -63,7 +68,7 @@ def project_state_dir_for(
     """
 
     return _resolve_project_state_dir(
-        Path(project_path), operation_root or DEFAULT_OPERATION_ROOT
+        Path(project_path), operation_root or default_operation_root()
     )
 
 

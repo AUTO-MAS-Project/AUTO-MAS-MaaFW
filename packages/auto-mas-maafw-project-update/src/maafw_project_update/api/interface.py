@@ -180,7 +180,7 @@ def maafw_asset_file_path(root: str, asset_path: str) -> Path:
     """把 (项目根, 项目内相对路径) 解析成一个可安全外发的图片绝对路径。
 
     ``/maafw/asset`` 的安全边界就在这里：``FileNotFoundError`` 由端点映射成 404，
-    ``ValueError`` 映射成 400。root 只认 ``data/mfw/<12hex>`` 视图——有效项目根永远是它
+    ``ValueError`` 映射成 400。root 只认 ``cache/mfw/<12hex>`` 视图——有效项目根永远是它
     （前端传的是带 scriptId 预览返回的 ``path``）；任意 root 加上全局 CORS，别的网页就能
     读本机任意已知路径下的图片。
     """

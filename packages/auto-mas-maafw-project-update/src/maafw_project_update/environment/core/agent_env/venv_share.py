@@ -14,7 +14,7 @@
   interface（``env._isolated_venv_mismatch``）——视图路径换版本不变，本地包内容会跟着版本变。
   纯 PyPI / 远程 URL 的键与判据都不受影响。
 - **宿主身份**：平台、CPU 架构、解释器实现与小版本（``3.12``）。venv 根目录本来就在本机
-  这份安装的 ``config/maafw_agent_venvs`` 下，跨安装不会相遇；引导解释器具体是哪一个（便携
+  这份安装的 ``cache/maafw_agent_venvs`` 下，跨安装不会相遇；引导解释器具体是哪一个（便携
   Python、宿主 / worker 自己、PATH 上的）不进目录名——宿主与 worker 挑出来的本来就可能不同，
   按它分会让 worker 在宿主刚建好的旁边再建一份。它记在 venv 自己的 ``pyvenv.cfg`` 里，引导
   解释器没了按「基解释器已不存在」重建（那时用它的视图本来就都起不来）。
@@ -53,6 +53,7 @@ from collections.abc import Callable, Iterable, Iterator
 from pathlib import Path
 from typing import Any
 
+from maafw_interface.native.layout import agent_venvs_root
 from maafw_interface.path_key import resolved_path_str
 
 try:  # Windows 用字节区间锁，POSIX 用 lockf，与 DurableFileLock 一致
@@ -68,7 +69,6 @@ except ImportError:  # pragma: no cover - Windows
 logger = logging.getLogger("automas.maafw.agent_env.venv_share")
 
 AGENT_VENV_DIR_PREFIX = "maafw_venv_"
-DEFAULT_AGENT_VENV_ROOT_PARTS = ("config", "maafw_agent_venvs")
 SHARED_VENV_KEY_SCHEMA = 2
 SHARED_VENV_DIGEST_LENGTH = 16
 LEGACY_VENV_DIGEST_LENGTH = 12
@@ -84,7 +84,7 @@ VENV_LOCK_PROGRESS_SECONDS = 60.0
 
 
 def default_agent_venv_root() -> Path:
-    return Path.cwd().joinpath(*DEFAULT_AGENT_VENV_ROOT_PARTS)
+    return agent_venvs_root()
 
 
 def resolve_agent_venv_root(managed_env_root: str | Path | None) -> Path:

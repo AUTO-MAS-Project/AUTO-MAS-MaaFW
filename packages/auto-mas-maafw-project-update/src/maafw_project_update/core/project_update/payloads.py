@@ -1,13 +1,13 @@
 """MFW 项目载荷：按「谱系 + 版本 + 内容哈希」登记的不可变项目树，全局一份。
 
-布局（``root`` 由宿主给出，即 ``data/mfw/.payloads``）::
+布局（``root`` 由宿主给出，即 ``cache/mfw/.payloads``）::
 
     <root>/<lineage12>/lineage.json          谱系：名称、rid、github、
                                              每渠道的 latest、privatePaths、damaged
     <root>/<lineage12>/<版本>-<hash8>/        载荷树（不可变：大文件是 blob 的硬链接，小文件拷贝）
     <root>/<lineage12>/<版本>-<hash8>.json    载荷清单 {version, files: {rel: {sha256, size, origin}} …}
 
-每个托管的视图（``data/mfw/<12hex>``）是一棵完整目录树：清单里的文件从载荷链接 / 拷贝
+每个托管的视图（``cache/mfw/<12hex>``）是一棵完整目录树：清单里的文件从载荷链接 / 拷贝
 过去，运行期产物留在视图里私有。视图怎么建、怎么切换是宿主接缝层的事，这里只管载荷。
 
 **写穿防线**：往 staging 写任何文件之前先 ``unlink`` 目标，``os.link`` 失败才退回

@@ -1515,10 +1515,17 @@ def sweep_legacy_runner_jobs() -> None:
     旧版本把 job 写在 ``data/maafw_runner_jobs``（更早是 ``runtime/maafw_runner_jobs``，
     首次访问时整体迁过来再清）。目录本身不再新建。
     """
+    from auto_mas_core.host.core import Config
     from auto_mas_core.utils import io as _utils_io
 
-    jobs_dir = Path.cwd() / "data" / "maafw_runner_jobs"
-    _utils_io.migrate_legacy_dir(Path.cwd() / "runtime" / "maafw_runner_jobs", jobs_dir)
+    jobs_dir = Config.temp_path / "maafw_runner_jobs"
+    for name in ("data", "runtime"):
+        legacy = Config.work_path / name / jobs_dir.name
+        if legacy.is_symlink() or legacy.is_junction():
+            continue
+        # 新目录已存在时不会再整目录搬迁，旧位置仍可能残留过期任务。
+        if not _utils_io.migrate_legacy_dir(legacy, jobs_dir):
+            _sweep_stale_runner_jobs(legacy)
     _sweep_stale_runner_jobs(jobs_dir)
 
 
