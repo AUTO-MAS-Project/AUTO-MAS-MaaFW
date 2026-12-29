@@ -49,7 +49,7 @@ logger = get_logger("MFW 运行池回收")
 
 @dataclass
 class ViewClassification:
-    """``data/mfw`` 下每个视图目录归哪一类（目录名）。"""
+    """``cache/mfw`` 下每个视图目录归哪一类（目录名）。"""
 
     # 属主确认仍在的托管的视图（盘上在的）
     alive: list[str] = field(default_factory=list)
@@ -114,7 +114,7 @@ def collect_live_project_paths(
 ) -> list[str]:
     """属主确认仍在的托管的有效项目根（权威集合的输入）。
 
-    lab（内嵌副本）口径：有效根永远是副本 ``data/mfw/<12hex>``（更新只落在副本，
+    lab（内嵌副本）口径：有效根永远是副本 ``cache/mfw/<12hex>``（更新只落在副本，
     来源目录停在旧版本，照抄 ``Info.Path`` 会把副本正在用的新版本当孤儿）。副本还没
     建的脚本（升级后没打开过、新建未导入）退到来源目录——只用来算它会钉哪个
     maafw 版本，好在收割 / 回收时把那个版本保住；两边都没有的托管名下不可能有
@@ -166,7 +166,7 @@ def reconcile_in_background(
     去问属主会撞上「dict changed size」。托管没完整加载、或有属主答不上来时整轮跳过。
 
     这一段在调用方线程上跑、调用方（删除托管的回调、端点）都不兜异常：属主回答是坏数据、
-    ``data/mfw`` 列目录报 ``OSError`` 之类的任何异常都在这里兜住，只记一句 warning、这一轮跳过，
+    ``cache/mfw`` 列目录报 ``OSError`` 之类的任何异常都在这里兜住，只记一句 warning、这一轮跳过，
     不让删除托管跳过后面的数据目录清理、也不让接口报错。
     """
 

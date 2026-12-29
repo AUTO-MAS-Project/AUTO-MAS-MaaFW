@@ -61,9 +61,9 @@ from .range_delta import (
     open_range_delta,
 )
 from .state import (
-    DEFAULT_CACHE_ROOT,
-    DEFAULT_OPERATION_ROOT,
     UpdateOperationStore,
+    default_cache_root,
+    default_operation_root,
     redact_text,
 )
 from .timing import StageTimer, format_duration, format_megabytes
@@ -1558,7 +1558,7 @@ async def apply_maafw_project_update(
     operation_id = uuid.uuid4().hex
     target_version = candidate.to_version or candidate.version
     operation = UpdateOperationStore.create(
-        root=DEFAULT_OPERATION_ROOT,
+        root=default_operation_root(),
         operation_id=operation_id,
         projectPath=str(project_path),
         planId=effective_plan_id,
@@ -1642,7 +1642,7 @@ async def apply_maafw_project_update(
                 prefetched_path=Path(prefetched) if prefetched else None,
                 expected_sha256=candidate.sha256,
                 artifact_id=candidate.artifact_id,
-                cache_root=DEFAULT_CACHE_ROOT,
+                cache_root=default_cache_root(),
                 operation=operation,
                 proxy=proxy,
                 send_log=send_update_log,

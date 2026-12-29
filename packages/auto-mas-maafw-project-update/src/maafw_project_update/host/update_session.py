@@ -100,7 +100,7 @@ class UpdateSession:
     - ``proxy``：见 :class:`UpdateProxy`；
     - ``progress``：核心包进度事件的出口（类型化后的 :class:`UpdateProgressEvent`），None
       表示不要进度。交给核心包的回调用 :meth:`core_progress` 取；
-    - ``base``：``data/`` 的根，测试用。
+    - ``base``：宿主工作目录，测试用。
 
     用法::
 

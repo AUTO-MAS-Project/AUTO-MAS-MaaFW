@@ -20,6 +20,9 @@ __pycache__/
 # 本地运行与测试时落下的目录
 .tmp/
 data/
+/cache/
+/backup/
+/state/
 config/
 debug/
 

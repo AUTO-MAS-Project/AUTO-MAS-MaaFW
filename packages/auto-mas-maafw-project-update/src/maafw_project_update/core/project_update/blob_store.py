@@ -1,7 +1,7 @@
 """载荷 / 视图之间按内容共用大文件：同样的字节只在磁盘上存一份。
 
 满足共用谓词（``projection.is_shared_path``：≥ 64 KB 且不在排除表）的文件按 sha256
-存进 ``data/maafw_blobs/<ab>/<sha256>``，载荷与视图里的路径是指向它的 NTFS 硬链接。
+存进 ``cache/maafw_blobs/<ab>/<sha256>``，载荷与视图里的路径是指向它的 NTFS 硬链接。
 运行时看到的就是普通文件——agent、runner、更新器都不用知道这回事；两个项目自带的
 numpy、onnxruntime、MaaAgentBinary 只要字节相同就只占一份。
 
@@ -38,6 +38,8 @@ import stat
 import uuid
 from dataclasses import dataclass
 from pathlib import Path
+
+from maafw_interface.native.layout import cache_dir
 
 BLOB_STORE_DIR_NAME = "maafw_blobs"
 LINK_MIN_BYTES = 64 * 1024
@@ -79,9 +81,7 @@ class RuntimeBlobStore:
 
     @classmethod
     def default(cls, base: Path | None = None) -> RuntimeBlobStore:
-        return cls(
-            (base if base is not None else Path.cwd()) / "data" / BLOB_STORE_DIR_NAME
-        )
+        return cls(cache_dir(BLOB_STORE_DIR_NAME, base))
 
     def blob_path(self, digest: str) -> Path:
         return self.root / digest[:2] / digest
