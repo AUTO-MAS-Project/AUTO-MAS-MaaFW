@@ -35,7 +35,7 @@ async def test_manual_stop_drains_real_reservation_and_lineage(monkeypatch, tmp_
     """
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv(NO_CLEANUP_ENV, "1")
-    monkeypatch.setattr(state, "DEFAULT_PROJECT_LOCK_ROOT", tmp_path / "locks")
+    monkeypatch.setattr(state, "default_project_lock_root", lambda: tmp_path / "locks")
 
     def network_forbidden(*args, **kwargs):
         raise AssertionError("real network forbidden in #1381 fixture")
