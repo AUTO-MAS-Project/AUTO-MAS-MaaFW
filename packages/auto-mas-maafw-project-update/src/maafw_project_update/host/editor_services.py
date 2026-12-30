@@ -16,7 +16,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any
 
 from .. import contract
-from .._messages import render
+from .._messages import render, tr
 from .project_services import _failure
 
 if TYPE_CHECKING:
@@ -129,6 +129,25 @@ class EditorServices:
         from ..api.update_job import project_update_job
 
         return _result(await project_update_job(parsed.script_id))
+
+    async def editor_update_stop(self, request: Any = None) -> dict[str, Any]:
+        """请求停止指定的手动更新，实际结束仍经 manual_job 读取。"""
+        parsed, failure = self._parse(contract.EDITOR_UPDATE_STOP, request)
+        if failure is not None:
+            return failure
+        from ..api.update_job import request_project_update_stop
+
+        state = request_project_update_stop(parsed.script_id, parsed.job_id)
+        if state is None:
+            return _failure(
+                "request_failed", tr("job.notCurrent"), http_code=404, data=None
+            )
+        result: contract.EditorUpdateStopReply = {
+            "ok": True,
+            "job_id": parsed.job_id,
+            "state": state,
+        }
+        return dict(result)
 
     async def editor_mirror_cdk(self, request: Any = None) -> dict[str, Any]:
         """查 Mirror 酱 CDK 的状态与到期时间，不占当日下载额度。"""

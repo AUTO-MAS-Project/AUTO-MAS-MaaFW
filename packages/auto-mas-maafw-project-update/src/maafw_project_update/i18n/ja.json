@@ -66,6 +66,7 @@
   "plugins.maafw_project_update.job.changedWhileWaiting": "更新を待っている間にマネージドスクリプトが変更されました。",
   "plugins.maafw_project_update.job.cleanupFailed": "手動更新の停止時に、ファイルのトランザクションを終了できませんでした。",
   "plugins.maafw_project_update.job.invalid": "MFW のマネージドスクリプトが無効です。",
+  "plugins.maafw_project_update.job.notCurrent": "該当する手動更新がありません。ページを更新してから再試行してください。",
   "plugins.maafw_project_update.job.previousActive": "変更前のマネージドスクリプトの更新がまだ終わっていません。",
   "plugins.maafw_project_update.job.unavailable": "現在、更新ジョブを開始できません。しばらくしてからもう一度お試しください。",
   "plugins.maafw_project_update.project.busy": "この MFW マネージドスクリプトは実行中または更新中です。しばらくしてからもう一度お試しください。",

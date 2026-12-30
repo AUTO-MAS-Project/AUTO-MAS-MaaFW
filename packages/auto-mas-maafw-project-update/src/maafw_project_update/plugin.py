@@ -75,6 +75,7 @@ class Plugin(Operations, EditorServices, ProjectServices, ExtensionPlugin):
         "maafw.update.v2.apply": "project_update_update_start",
         "maafw.update.v2.manual": "editor_update",
         "maafw.update.v2.manual_job": "editor_update_job",
+        "maafw.update.v2.manual_stop": "editor_update_stop",
         "maafw.update.v2.mirror_cdk": "editor_mirror_cdk",
         "maafw.runtime.v2.check": "runtime_check",
         "maafw.runtime.v2.prepare": "editor_prepare_start",

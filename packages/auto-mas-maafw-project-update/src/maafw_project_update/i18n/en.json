@@ -66,6 +66,7 @@
   "plugins.maafw_project_update.job.changedWhileWaiting": "The managed configuration changed while waiting for the update.",
   "plugins.maafw_project_update.job.cleanupFailed": "Could not finalize the file transaction while stopping the manual update.",
   "plugins.maafw_project_update.job.invalid": "Invalid MFW managed configuration.",
+  "plugins.maafw_project_update.job.notCurrent": "No matching manual update job. Refresh the page and try again.",
   "plugins.maafw_project_update.job.previousActive": "The previous configuration's update has not finished.",
   "plugins.maafw_project_update.job.unavailable": "Cannot start the update job right now. Try again later.",
   "plugins.maafw_project_update.project.busy": "This MFW configuration is running or updating. Try again later.",

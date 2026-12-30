@@ -2,7 +2,7 @@
 # provider: maafw_project_update
 # package: maafw_project_update
 # class: Plugin (maafw_project_update.plugin)
-# services: 31
+# services: 32
 
 from typing import Any, Literal, Protocol, overload
 
@@ -106,6 +106,11 @@ class MaafwUpdateV2ManualJobCall(Protocol):
         "当前或最近一次手动更新的过程与结果，不等它结束。"
         ...
 
+class MaafwUpdateV2ManualStopCall(Protocol):
+    async def __call__(self, request: Any = None) -> dict[str, Any]:
+        "请求停止指定的手动更新，实际结束仍经 manual_job 读取。"
+        ...
+
 class MaafwUpdateV2MirrorCdkCall(Protocol):
     async def __call__(self, request: Any = None) -> dict[str, Any]:
         "查 Mirror 酱 CDK 的状态与到期时间，不占当日下载额度。"
@@ -172,5 +177,7 @@ class MaafwProjectUpdateServices(Protocol):
     def require(self, name: Literal['maafw.update.v2.manual'], /) -> MaafwUpdateV2ManualCall: ...
     @overload
     def require(self, name: Literal['maafw.update.v2.manual_job'], /) -> MaafwUpdateV2ManualJobCall: ...
+    @overload
+    def require(self, name: Literal['maafw.update.v2.manual_stop'], /) -> MaafwUpdateV2ManualStopCall: ...
     @overload
     def require(self, name: Literal['maafw.update.v2.mirror_cdk'], /) -> MaafwUpdateV2MirrorCdkCall: ...

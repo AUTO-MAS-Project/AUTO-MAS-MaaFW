@@ -369,6 +369,18 @@
       "doc": "当前或最近一次手动更新的过程与结果，不等它结束。"
     },
     {
+      "service": "maafw.update.v2.manual_stop",
+      "method": "editor_update_stop",
+      "protocol": "MaafwUpdateV2ManualStopCall",
+      "async": true,
+      "overload": false,
+      "signature": [
+        "async def __call__(self, request: Any = None) -> dict[str, Any]: ..."
+      ],
+      "line": 133,
+      "doc": "请求停止指定的手动更新，实际结束仍经 manual_job 读取。"
+    },
+    {
       "service": "maafw.update.v2.mirror_cdk",
       "method": "editor_mirror_cdk",
       "protocol": "MaafwUpdateV2MirrorCdkCall",
@@ -377,7 +389,7 @@
       "signature": [
         "async def __call__(self, request: Any = None) -> dict[str, Any]: ..."
       ],
-      "line": 133,
+      "line": 152,
       "doc": "查 Mirror 酱 CDK 的状态与到期时间，不占当日下载额度。"
     }
   ],

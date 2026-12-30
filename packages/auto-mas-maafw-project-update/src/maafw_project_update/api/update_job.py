@@ -42,6 +42,7 @@ import uuid
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from datetime import datetime
+from typing import Literal
 
 from auto_mas_core import BackgroundTaskHandle
 from auto_mas_core.host.models_schema import (
@@ -340,6 +341,21 @@ def _job_data(job: _ManualUpdateJob) -> MaaFWProjectUpdateJobData:
         events=events,
         result=job_result,
     )
+
+
+def request_project_update_stop(
+    script_id: str, job_id: str
+) -> Literal["stop_requested", "finished"] | None:
+    """仅停止当前托管对应的这一次更新，不提前结束或释放其目录预留。"""
+    owner = _owner_for(script_id)
+    with _jobs_lock:
+        job = _jobs.get(script_id)
+        if job is None or job.owner != owner or job.job_id != job_id:
+            return None
+        if job.finished_at is not None:
+            return "finished"
+        job.cancel_event.set()
+        return "stop_requested"
 
 
 async def project_update_job(script_id: str, *, wait: bool = False) -> MaaFWApiReply:

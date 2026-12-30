@@ -101,6 +101,7 @@ def requests():
     yield project.EDITOR_UPDATE, {"script_id": "x", "action": "check"}
     yield project.EDITOR_UPDATE, {"script_id": "x", "action": "apply"}
     yield project.EDITOR_UPDATE_JOB, {"script_id": "x"}
+    yield project.EDITOR_UPDATE_STOP, {"script_id": "x", "job_id": "job"}
     yield project.EDITOR_MIRROR_CDK, {"script_id": "x", "cdk": "cdk"}
     yield (
         s.RUNNER_PRETASK,
