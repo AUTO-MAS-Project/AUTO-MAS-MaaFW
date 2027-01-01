@@ -70,7 +70,36 @@ class EditorServices:
                     "progress", data={"stage": stage, "percent": percent}
                 )
 
-            if parsed.source_path is None:
+            if parsed.catalog_id is not None:
+                import asyncio
+                from pathlib import Path
+
+                from ..api.common import maafw_managed
+                from ..api.embedded import _embedded_busy_reason, _source_path_error
+                from ..core.project_update.catalog import download_project
+                from .update_credentials import resolve_update_proxy_url
+
+                if not parsed.source_path:
+                    return _failure(
+                        "request_failed", "Choose an installation directory"
+                    )
+                config = maafw_managed(parsed.script_id)
+                path_error = await asyncio.to_thread(
+                    _source_path_error, parsed.script_id, parsed.source_path
+                )
+                busy = _embedded_busy_reason(config)
+                if busy or path_error:
+                    return _failure("request_failed", busy or path_error)
+                source = await download_project(
+                    parsed.catalog_id,
+                    Path(parsed.source_path),
+                    proxy_url=resolve_update_proxy_url(config),
+                    progress=progress,
+                )
+                reply = await reimport_embedded(
+                    parsed.script_id, str(source), progress=progress
+                )
+            elif parsed.source_path is None:
                 reply = await sync_embedded(parsed.script_id, progress=progress)
             else:
                 reply = await reimport_embedded(

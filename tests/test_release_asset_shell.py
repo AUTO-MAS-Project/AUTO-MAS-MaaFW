@@ -38,3 +38,24 @@ def test_unknown_shell_is_not_guessed():
     url, reason = _select("")
     assert url is None
     assert "ambiguous" in reason
+
+
+@pytest.mark.parametrize(
+    "setup",
+    [
+        "MaaSilverPalace-win-x86_64-1.1.2-online.zip",
+        "MaaSilverPalace-Setup-win-x86_64-1.1.3.zip",
+    ],
+)
+def test_select_portable_mfw_package_instead_of_installer(setup):
+    full = "MaaSilverPalace-win-x86_64-1.1.3.zip"
+    names = [setup, full, "MaaSilverPalace-linux-x86_64-1.1.3.zip"]
+    release = {
+        "assets": [
+            {"name": name, "browser_download_url": f"https://example.invalid/{name}"}
+            for name in names
+        ]
+    }
+    assert _select_github_release_asset(
+        release, r"\.zip$", project_name="MaaSilverPalace", prefer_windows_x64=True
+    ) == (f"https://example.invalid/{full}", "")
