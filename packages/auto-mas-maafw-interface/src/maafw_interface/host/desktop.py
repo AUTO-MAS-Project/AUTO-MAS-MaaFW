@@ -89,15 +89,16 @@ async def prepare_display(device, resolution, log):
         return None
 
 
-async def restore_display(saved, log):
+async def restore_display(saved, log) -> bool:
     if saved is None:
-        return
+        return True
     path, override = saved
     if await asyncio.to_thread(_running, path):
         log("游戏仍在运行，暂不恢复显示设置")
-        return
+        return False
     if await asyncio.to_thread(override.restore):
         log("已恢复游戏分辨率")
+    return True
 
 
 async def start_client(device, controller, hwnd, wait):

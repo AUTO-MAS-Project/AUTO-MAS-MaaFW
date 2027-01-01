@@ -16,6 +16,7 @@ from auto_mas_core.host.utils import get_logger
 
 from ..controller_win32.service import find_controller
 from . import desktop
+from .device_config import controller_has_window_rules
 from .device_state import bound_game
 from .history import FailureReplay
 from .project_texts import BENIGN_SKIPS
@@ -180,18 +181,32 @@ class AccountWorker(Notifications, AutoProxyWorker):
             self._desktop_attached = self.device is not None
             return config
 
-        if not self._desktop_opened:
-            controller = find_controller(self.interface_model, plan.controllerName)
-            self._display_backup = await desktop.prepare_display(
-                self.device,
-                self.config_view.game_resolution(self.script_config),
-                self._append_log,
-            )
+        controller = find_controller(self.interface_model, plan.controllerName)
+        configured_hwnd = self.config_view.configured_hwnd(self.script_config)
+        needs_launch = not self._desktop_opened
+        if (
+            not needs_launch
+            and not desktop.optional_int(configured_hwnd)
+            and controller_has_window_rules(controller)
+        ):
+            # 上一轮 _close_game() 失败时会保留 _desktop_opened=True（确保账号收尾与
+            # _pending_close 仍能兜底清理），但窗口可能已关闭；重试前窗口已消失则重新拉起。
+            needs_launch = not await desktop.match_windows_in_session(controller)
+            if needs_launch:
+                self._append_log("未找到游戏窗口，重新启动游戏")
+
+        if needs_launch:
+            if self._display_backup is None:
+                self._display_backup = await desktop.prepare_display(
+                    self.device,
+                    self.config_view.game_resolution(self.script_config),
+                    self._append_log,
+                )
             self._desktop_opened = True
             self._client_started = await desktop.start_client(
                 self.device,
                 controller,
-                self.config_view.configured_hwnd(self.script_config),
+                configured_hwnd,
                 self.config_view.game_wait_time(self.script_config),
             )
         return await self._build_device_config(plan, self.interface_model)
@@ -208,7 +223,8 @@ class AccountWorker(Notifications, AutoProxyWorker):
             self._append_log(f"关闭游戏失败（{exc}）")
             return False
         finally:
-            await desktop.restore_display(self._display_backup, self._append_log)
+            if await desktop.restore_display(self._display_backup, self._append_log):
+                self._display_backup = None
 
     async def _terminate_runner_process(self) -> None:
         """停止时结束正在跑的 worker（运行服务 ``plan_stop``；没有在跑的就什么都不做）。"""
