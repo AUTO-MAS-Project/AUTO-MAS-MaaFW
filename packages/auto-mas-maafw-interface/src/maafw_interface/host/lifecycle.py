@@ -134,6 +134,7 @@ class AccountWorker(Notifications, AutoProxyWorker):
     config_view = desktop
 
     async def check(self):
+        self._account_started = False
         self._replay = FailureReplay()
         self._writes = []
         if not self.expander.limit_reached(self.user_config):
@@ -170,7 +171,7 @@ class AccountWorker(Notifications, AutoProxyWorker):
 
     async def main_logic(self):
         if self.check_result == "Pass":
-            self._replay.started = True
+            self._account_started = True
             await self.run_account()
 
     async def _prepare_device(self):
@@ -273,7 +274,7 @@ class AccountWorker(Notifications, AutoProxyWorker):
         failed = True
         try:
             capture = (
-                self._replay.started
+                self._account_started
                 and not self.run_complete
                 and not self.stopped_manually
                 and not self._is_maintenance_skip()
