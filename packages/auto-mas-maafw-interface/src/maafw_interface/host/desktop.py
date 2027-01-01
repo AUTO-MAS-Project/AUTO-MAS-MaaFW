@@ -4,6 +4,7 @@ import asyncio
 import time
 from pathlib import Path
 
+from ..controller_win32.service import controller_has_window_rules
 from .device_config import match_windows_in_session, optional_int
 
 
@@ -89,15 +90,48 @@ async def prepare_display(device, resolution, log):
         return None
 
 
-async def restore_display(saved, log):
+async def restore_display(saved, log) -> bool:
+    """只有恢复完成或没有快照时才能丢弃备份。"""
     if saved is None:
-        return
+        return True
     path, override = saved
     if await asyncio.to_thread(_running, path):
         log("游戏仍在运行，暂不恢复显示设置")
-        return
+        return False
     if await asyncio.to_thread(override.restore):
         log("已恢复游戏分辨率")
+    return True
+
+
+async def _wait_for_window(controller, wait, *, until_exit: Path | None = None) -> bool:
+    """等待窗口出现。重试时还要观察旧进程，确认退出后交给调用方重新启动。"""
+    timeout = asyncio.timeout(int(wait or 0) or 60)
+    try:
+        async with timeout:
+            while not await match_windows_in_session(controller):
+                if until_exit is not None and not await asyncio.to_thread(
+                    _running, until_exit
+                ):
+                    return False
+                await asyncio.sleep(1)
+    except TimeoutError as exc:
+        if not timeout.expired():
+            raise
+        if until_exit is not None:
+            raise TimeoutError("等待旧游戏进程退出或窗口重新出现超时") from exc
+        raise TimeoutError("启动游戏后等待匹配的 Win32 窗口超时") from exc
+    return True
+
+
+async def needs_relaunch(device, controller, hwnd, wait) -> bool:
+    if optional_int(hwnd) or not controller_has_window_rules(controller):
+        return False
+    path = device.control.config.info.path
+    if not path:
+        return not await match_windows_in_session(controller)
+    # WinProcessControl.open 发现同路径进程尚在时会直接返回。此时若只等
+    # 窗口，旧进程随后退出就再也没有人启动新客户端。
+    return not await _wait_for_window(controller, wait, until_exit=Path(path).resolve())
 
 
 async def start_client(device, controller, hwnd, wait):
@@ -106,7 +140,5 @@ async def start_client(device, controller, hwnd, wait):
     await device.open()
     started = None if running else time.monotonic()
     if not optional_int(hwnd):
-        async with asyncio.timeout(int(wait or 0) or 60):
-            while not await match_windows_in_session(controller):
-                await asyncio.sleep(1)
+        await _wait_for_window(controller, wait)
     return started

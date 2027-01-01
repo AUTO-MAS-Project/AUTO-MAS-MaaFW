@@ -48,13 +48,12 @@ async def _failure_replay() -> HistoryAttachmentInput | None:
 class FailureReplay:
     """一次执行至多请求一份回放，分身不接触主桌面视频。"""
 
-    started: bool = False
     requested: bool = False
     attachment: HistoryAttachmentInput | None = None
 
     @asynccontextmanager
     async def before_stop(self, *, failed: bool) -> AsyncIterator[None]:
-        if not failed or not self.started or self.requested or is_worker():
+        if not failed or self.requested or is_worker():
             yield
             return
         self.requested = True
