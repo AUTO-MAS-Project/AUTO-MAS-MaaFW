@@ -3093,6 +3093,16 @@ def _select_github_release_asset(
         if len(narrowed) == 1:
             return narrowed[0][1], ""
 
+    if prefer_windows_x64:
+        installer = re.compile(
+            r"(?<![a-z0-9])(?:setup|installer|online)(?![a-z0-9])", re.IGNORECASE
+        )
+        portable = [item for item in narrowed if not installer.search(item[0])]
+        if portable:
+            narrowed = portable
+            if len(narrowed) == 1:
+                return narrowed[0][1], ""
+
     # Last-resort disambiguation: several assets can survive the project and
     # platform narrowing because the release ships one package per UI shell
     # family (e.g. M9A publishes ``*-MFAA.zip`` and ``*-MXU.zip`` for the same

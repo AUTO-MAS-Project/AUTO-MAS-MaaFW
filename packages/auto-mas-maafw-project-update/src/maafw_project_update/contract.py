@@ -161,6 +161,7 @@ class EditorImportRequest(_Request):
 
     script_id: str = Field(min_length=1)
     source_path: str | None = None
+    catalog_id: Literal["maasp"] | None = None
 
 
 class EditorPrepareRequest(_Request):
@@ -205,7 +206,7 @@ class EditorJobStarted(TypedDict):
 class EditorImportProgress(TypedDict):
     """只给阶段与数字，文字由面板词表出。``scanning`` 时 ``percent`` 为空。"""
 
-    stage: Literal["scanning", "copying"]
+    stage: Literal["scanning", "copying", "downloading", "extracting"]
     percent: float | None
 
 
