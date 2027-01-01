@@ -16,7 +16,6 @@ from auto_mas_core.host.utils import get_logger
 
 from ..controller_win32.service import find_controller
 from . import desktop
-from .device_config import controller_has_window_rules
 from .device_state import bound_game
 from .history import FailureReplay
 from .project_texts import BENIGN_SKIPS
@@ -53,16 +52,23 @@ class Notifications:
 
 class ProjectExpander(Notifications, UserExpander):
     _pending_close = None
+    _pending_restore = None
 
     async def retry_pending_close(self):
-        if self._pending_close is None:
+        pending = self._pending_close or self._pending_restore
+        if pending is None:
             return
-        device, display = self._pending_close
+        device, display = pending
         if device is not self.device:
             raise RuntimeError("托管设备已改变，无法继续清理上个账号的设备")
-        await device.close()
-        self._pending_close = None
-        await desktop.restore_display(display, get_logger("MaaFW").info)
+        if self._pending_close is not None:
+            await device.close()
+            # 关闭已完成。恢复延迟、出错或被取消时只补恢复，不能再次关闭设备。
+            self._pending_close = None
+            self._pending_restore = pending
+        if not await desktop.restore_display(display, get_logger("MaaFW").info):
+            raise RuntimeError("上个账号的游戏分辨率尚未恢复")
+        self._pending_restore = None
 
     async def check(self):
         self.begin_time = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
@@ -183,48 +189,48 @@ class AccountWorker(Notifications, AutoProxyWorker):
 
         controller = find_controller(self.interface_model, plan.controllerName)
         configured_hwnd = self.config_view.configured_hwnd(self.script_config)
-        needs_launch = not self._desktop_opened
-        if (
-            not needs_launch
-            and not desktop.optional_int(configured_hwnd)
-            and controller_has_window_rules(controller)
-        ):
-            # 上一轮 _close_game() 失败时会保留 _desktop_opened=True（确保账号收尾与
-            # _pending_close 仍能兜底清理），但窗口可能已关闭；重试前窗口已消失则重新拉起。
-            needs_launch = not await desktop.match_windows_in_session(controller)
-            if needs_launch:
-                self._append_log("未找到游戏窗口，重新启动游戏")
+        wait = self.config_view.game_wait_time(self.script_config)
+        # _desktop_opened 表示仍有清理责任，关闭失败后窗口可能已消失。
+        if self._desktop_opened:
+            if not await desktop.needs_relaunch(
+                self.device, controller, configured_hwnd, wait
+            ):
+                return await self._build_device_config(plan, self.interface_model)
+            self._append_log("未找到游戏窗口，重新启动游戏")
 
-        if needs_launch:
-            if self._display_backup is None:
-                self._display_backup = await desktop.prepare_display(
-                    self.device,
-                    self.config_view.game_resolution(self.script_config),
-                    self._append_log,
-                )
-            self._desktop_opened = True
-            self._client_started = await desktop.start_client(
+        if self._display_backup is None:
+            self._display_backup = await desktop.prepare_display(
                 self.device,
-                controller,
-                configured_hwnd,
-                self.config_view.game_wait_time(self.script_config),
+                self.config_view.game_resolution(self.script_config),
+                self._append_log,
             )
+        self._desktop_opened = True
+        self._client_started = await desktop.start_client(
+            self.device, controller, configured_hwnd, wait
+        )
         return await self._build_device_config(plan, self.interface_model)
 
     async def _close_game(self) -> bool:
-        if not self._desktop_opened:
+        if not self._desktop_opened and self._display_backup is None:
             return True
         try:
-            await self.device.close()
-            self._desktop_opened = False
-            self._client_started = None
+            if self._desktop_opened:
+                await self.device.close()
+                self._desktop_opened = False
+                self._client_started = None
             return True
         except Exception as exc:
             self._append_log(f"关闭游戏失败（{exc}）")
             return False
         finally:
-            if await desktop.restore_display(self._display_backup, self._append_log):
-                self._display_backup = None
+            try:
+                if await desktop.restore_display(
+                    self._display_backup, self._append_log
+                ):
+                    self._display_backup = None
+            except (OSError, RuntimeError) as exc:
+                # 备份留给收尾重试，不能让恢复异常覆盖关闭结果或任务取消。
+                self._append_log(f"恢复游戏分辨率失败（{exc}）", warning=True)
 
     async def _terminate_runner_process(self) -> None:
         """停止时结束正在跑的 worker（运行服务 ``plan_stop``；没有在跑的就什么都不做）。"""
@@ -239,29 +245,28 @@ class AccountWorker(Notifications, AutoProxyWorker):
             if mode != "Always" and not (failed and mode == "OnFailure"):
                 self._desktop_attached = False
                 return
-        elif not (self.opened_emulator or self._desktop_opened):
-            return
         try:
             if self.opened_emulator:
                 await self._close_emulator()
-            elif self._desktop_opened:
+            elif self._desktop_opened or self._display_backup is not None:
                 if not await self._close_game():
                     raise RuntimeError("账号收尾未能关闭游戏")
-            else:
+                if self._display_backup is not None:
+                    raise RuntimeError("账号收尾未能恢复游戏分辨率")
+            elif self._desktop_attached:
                 await self.device.close()
                 self._desktop_attached = False
         except (Exception, asyncio.CancelledError):
             # 独立订阅由本账号收尾，L3 仅补关自己仍持有的继承设备。
-            if (
-                self.device is not None
-                and self.device is self.expander.device
-                and (
+            if self.device is not None and self.device is self.expander.device:
+                if (
                     self.opened_emulator
                     or self._desktop_opened
                     or self._desktop_attached
-                )
-            ):
-                self.expander._pending_close = (self.device, self._display_backup)
+                ):
+                    self.expander._pending_close = (self.device, self._display_backup)
+                elif self._display_backup is not None:
+                    self.expander._pending_restore = (self.device, self._display_backup)
             raise
 
     async def _finalize_user(self) -> None:
